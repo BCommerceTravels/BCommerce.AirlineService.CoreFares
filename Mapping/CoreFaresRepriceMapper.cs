@@ -1,0 +1,54 @@
+using System.Text.Json;
+using BCommerce.AirlineService.CoreFares.Models;
+using BCommerce.AirlineService.CoreFares.Providers;
+using BCommerce.Shared;
+
+namespace BCommerce.AirlineService.CoreFares.Mapping
+{
+    /// <summary>
+    /// Turns a Validate answer into the repriced <see cref="SearchResult"/>. The confirmed option is mapped by the search
+    /// mapper (RAW supplier amounts; the reprice handler prices them and flags a price change by comparing totals), then
+    /// the cached result's identity is carried over and Validate's booking facts are attached.
+    /// </summary>
+    internal static class CoreFaresRepriceMapper
+    {
+        public static SearchResult? Map(CoreFaresValidateResult validated, SearchResult cached, CoreFaresJourneyKey key,
+            CoreFaresMappingContext context, out string reason)
+        {
+            if (!key.IsEchoedBy(validated.SearchIdentifier, validated.FlightOptionId))
+            {
+                reason = $"validate answered option {validated.SearchIdentifier}/{validated.FlightOptionId}, not {key.SearchIdentifier}/{key.FlightOptionId}";
+                return null;
+            }
+
+            var option = validated.ToOption(key.SearchIdentifier, key.FlightOptionId);
+            var outcome = CoreFaresSearchResultMapper.Map(new[] { option }, context);
+            var repriced = outcome.Results.SingleOrDefault();
+            if (repriced == null)
+            {
+                reason = outcome.Skipped.FirstOrDefault() ?? "the confirmed fare could not be mapped";
+                return null;
+            }
+
+            repriced.FlightGuId = cached.FlightGuId;
+            repriced.JourneySellKey = key.Format();
+            repriced.SessionId = cached.SessionId;
+            repriced.ResultId = cached.ResultId;
+            repriced.JSessionId = cached.JSessionId;
+            repriced.UniqueNumber = cached.UniqueNumber;
+            // A fare family (FareOffers tier) keeps its brand name; Validate does not resend brandedFare.
+            repriced.FareType = cached.FareType ?? repriced.FareType;
+            repriced.IsBrandedFare = cached.IsBrandedFare;
+            var facts = CoreFaresValidationFacts.From(validated, repriced.JourneySellKey);
+            // Extras offered → the pax page lists them (GetBaggageDetails reads them back from these facts).
+            bool hasExtras = facts.Ancillaries.Count > 0;
+            repriced.IsBaggageIncluded = hasExtras;
+            repriced.IsRequiredAncillary = hasExtras;
+            // isPreBook → the UI calls BookSSR (PreBook) before the booking.
+            repriced.IsPreBookRequired = facts.IsPreBook;
+            repriced.TransactionIdentifier = JsonSerializer.Serialize(facts, CoreFaresApiClient.JsonOptions);
+            reason = string.Empty;
+            return repriced;
+        }
+    }
+}

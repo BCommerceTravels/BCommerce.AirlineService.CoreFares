@@ -1,0 +1,79 @@
+using System.Globalization;
+using BCommerce.AirlineService.CoreFares.Models;
+using BCommerce.Shared;
+using BCommerce.Shared.Models;
+
+namespace BCommerce.AirlineService.CoreFares.Mapping
+{
+    /// <summary>The platform's <see cref="BookingResponse"/> for a CoreFares booking outcome.</summary>
+    internal static class CoreFaresBookingMapper
+    {
+        /// <summary><c>BookingStatusId</c> of a held (on-hold, not ticketed) booking, as every held supplier sets it.</summary>
+        internal const int HoldBookingStatusId = 1;
+
+        /// <summary>
+        /// A held booking: PNR = CoreFares' pnr, else the first airline PNR, else the CoreFares reference;
+        /// SupplierLocatorCode = CoreFares bookingId (the handle of GetBooking, TicketOrder, Cancel);
+        /// TicketAdvisory = the CoreFares reference (CFR…); LastTicketDate = tktTimeLimit as sent.
+        /// </summary>
+        public static BookingResponse Held(FlightItinerary itinerary, CoreFaresBooking booking)
+        {
+            var flight = booking.Flight!;
+            string bookingId = booking.BookingId.ToString(CultureInfo.InvariantCulture);
+            string reference = booking.ReferenceNumber?.Trim() ?? string.Empty;
+            string pnr = FirstNonEmpty(flight.Pnr, flight.Segments.Select(segment => segment.AirlinePnr).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)), reference)
+                ?? bookingId;
+
+            itinerary.PNR = pnr;
+            itinerary.SupplierLocatorCode = bookingId;
+            itinerary.TicketAdvisory = reference;
+            itinerary.BookingStatusId = HoldBookingStatusId;
+            if (flight.TicketTimeLimit is { } ticketTimeLimit)
+            {
+                itinerary.LastTicketDate = ticketTimeLimit;
+            }
+
+            return new BookingResponse
+            {
+                Status = BookingResponseStatus.Successful,
+                PNR = pnr,
+                ConfirmationNo = reference,
+                ProdType = ProductType.Flight,
+                FlightItinerary = itinerary
+            };
+        }
+
+        /// <summary>BookSSR's PreBook succeeded: the itinerary is answered unchanged (the API prices it again and compares).</summary>
+        public static BookingResponse PreBooked(FlightItinerary itinerary) => new()
+        {
+            Status = BookingResponseStatus.Successful,
+            ProdType = ProductType.Flight,
+            FlightItinerary = itinerary
+        };
+
+        /// <summary>Proven that nothing was booked; <paramref name="message"/> is what the agent sees.</summary>
+        public static BookingResponse NotBooked(FlightItinerary? itinerary, string message) => new()
+        {
+            Status = BookingResponseStatus.Failed,
+            Error = message,
+            ProdType = ProductType.Flight,
+            FlightItinerary = itinerary
+        };
+
+        /// <summary>
+        /// PreBook answered a new price and ConfirmBook was not sent. The Airline API replaces the text with its own
+        /// "nothing was booked" message and logs <paramref name="supplierAmounts"/> (supplier currency: never shown).
+        /// </summary>
+        public static BookingResponse PriceChanged(FlightItinerary? itinerary, string supplierAmounts) => new()
+        {
+            Status = BookingResponseStatus.PriceChanged,
+            Error = "The fare changed at CoreFares before the booking was confirmed. Nothing was booked.",
+            SSRMessage = supplierAmounts,
+            ProdType = ProductType.Flight,
+            FlightItinerary = itinerary
+        };
+
+        private static string? FirstNonEmpty(params string?[] values) =>
+            values.Select(value => value?.Trim()).FirstOrDefault(value => !string.IsNullOrEmpty(value));
+    }
+}

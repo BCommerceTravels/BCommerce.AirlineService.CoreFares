@@ -1,0 +1,13 @@
+mode: Mainline
+branches:
+  main:
+    regex: ^main$
+    source-branches: []
+    is-mainline: true
+    tag: ''
+    increment: Major
+  develop:
+    regex: ^develop$
+    tag: alpha
+ignore:
+  sha: []

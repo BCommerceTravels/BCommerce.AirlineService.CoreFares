@@ -1,0 +1,73 @@
+name: Publish NuGet Packages
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Required for GitVersion
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install GitVersion
+        uses: gittools/actions/gitversion/setup@v1
+        with:
+          versionSpec: '5.x'
+
+      - name: Run GitVersion
+        id: gitversion
+        uses: gittools/actions/gitversion/execute@v1
+        with:
+          useConfigFile: true
+
+      - name: Authenticate GitHub NuGet feed
+        run: |
+          dotnet nuget remove source github --configfile ./NuGet.Config 2>/dev/null || true
+          dotnet nuget add source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+            --name github \
+            --username ${{ github.actor }} \
+            --password ${{ secrets.NUGET_PACKAGE_TOKEN }} \
+            --store-password-in-clear-text \
+            --configfile ./NuGet.Config
+      - name: Restore dependencies
+        run: dotnet restore
+
+      # Regression control: fails only when the number of silently swallowed exceptions
+      # GOES UP. An empty catch is the one defect that cannot be investigated afterwards.
+      - name: Check for new silent catch blocks
+        run: bash build/check-silent-catches.sh
+
+      - name: Build
+        run: dotnet build --configuration Release
+
+      # The mapping and auth logic is covered by unit tests; a failing test must stop the package.
+      - name: Test
+        run: dotnet test tests/BCommerce.AirlineService.CoreFares.Tests/BCommerce.AirlineService.CoreFares.Tests.csproj --configuration Release
+
+      - name: Pack NuGet
+        run: dotnet pack --configuration Release -p:PackageVersion=${{ steps.gitversion.outputs.nuGetVersionV2 }} -o ./artifacts
+
+      - name: Push NuGet package
+        run: dotnet nuget push ./artifacts/*.nupkg --source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" --api-key ${{ secrets.GITHUB_TOKEN }} --skip-duplicate
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: v${{ steps.gitversion.outputs.majorMinorPatch }}
+          name: Release ${{ steps.gitversion.outputs.majorMinorPatch }}
+          body: |
+            Automated release of BCommerce.AirlineService.CoreFares version ${{ steps.gitversion.outputs.majorMinorPatch }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

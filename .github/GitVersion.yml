@@ -1,0 +1,31 @@
+next-version: 1.0.0
+mode: ContinuousDeployment
+branches:
+  main:
+    regex: ^main$
+    increment: Minor   # ✅ not "minor"
+    prevent-increment-of-merged-branch-version: true
+    track-merge-target: false
+  feature:
+    regex: ^features?[/-]
+    increment: Patch   # ✅ not "patch"
+    source-branches: [main, develop]
+  hotfix:
+    regex: ^hotfix(es)?[/-]
+    increment: Patch
+    source-branches: [main]
+  release:
+    regex: ^releases?[/-]
+    increment: Patch
+    source-branches: [main, develop]
+
+ignore:
+  sha: []
+commit-message-incrementing: Enabled
+major-version-bump-message: '\+semver:\s?(breaking|major)'
+minor-version-bump-message: '\+semver:\s?(feature|minor)'
+patch-version-bump-message: '\+semver:\s?(fix|patch)'
+assembly-versioning-scheme: MajorMinorPatch
+assembly-file-versioning-scheme: MajorMinorPatch
+tag-prefix: 'v'
+continuous-delivery-fallback-tag: ci

@@ -1,0 +1,143 @@
+namespace BCommerce.AirlineService.CoreFares.Common
+{
+    /// <summary>
+    /// Fixed values of the CoreFares Xtream API and the supplier configuration keys this package reads.
+    ///
+    /// Supplier configuration for the "CoreFares" supplier row (filled into providerSessionData by the Airline API):
+    ///   Endpoint EndType "BaseUrl" -> e.g. https://xtreamapi-staging.corefares.net
+    ///   UserName / Password columns -> the CoreFares API login (never in code or config files)
+    ///   Config AppKey "showresultcount" (optional) -> keep only the N cheapest results
+    /// </summary>
+    internal static class CoreFaresConstants
+    {
+        /// <summary>Name of the IHttpClientFactory client the Airline API registers for this supplier.</summary>
+        internal const string HttpClientName = "CoreFares";
+
+        /// <summary>Hard ceiling on the named client; each call also carries its own, shorter deadline.</summary>
+        internal static readonly TimeSpan HttpClientTimeout = TimeSpan.FromSeconds(60);
+
+        /// <summary>Deadline of the login call.</summary>
+        internal static readonly TimeSpan AuthCallTimeout = TimeSpan.FromSeconds(15);
+
+        /// <summary>Deadline of the search call; below the search executor's default per-supplier budget.</summary>
+        internal static readonly TimeSpan SearchCallTimeout = TimeSpan.FromSeconds(45);
+
+        /// <summary>Deadline of the validate (reprice) call: one option, so well below search.</summary>
+        internal static readonly TimeSpan ValidateCallTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>Deadline of the fare-rules call: under the booking's 25 s fare-rule pre-fetch wait.</summary>
+        internal static readonly TimeSpan FareRulesCallTimeout = TimeSpan.FromSeconds(20);
+
+        /// <summary>Deadline of the branded-fare call (FareOffers): one option, while the user waits on More Fares.</summary>
+        internal static readonly TimeSpan BrandedFareCallTimeout = TimeSpan.FromSeconds(20);
+
+        /// <summary>Deadline of Book and ConfirmBook: under the named client's 60 s ceiling. Never re-sent when it passes.</summary>
+        internal static readonly TimeSpan BookCallTimeout = TimeSpan.FromSeconds(55);
+
+        /// <summary>Deadline of PreBook (no booking is confirmed by it).</summary>
+        internal static readonly TimeSpan PreBookCallTimeout = TimeSpan.FromSeconds(30);
+
+        /// <summary>Deadline of one GetBooking poll.</summary>
+        internal static readonly TimeSpan GetBookingCallTimeout = TimeSpan.FromSeconds(15);
+
+        /// <summary>CoreFares: poll GetBooking every 10-30 s while a booking is in progress, never more often than every 10 s.</summary>
+        internal static readonly TimeSpan BookingPollInterval = TimeSpan.FromSeconds(10);
+
+        /// <summary>GetBooking polls before an in-progress booking is handed to the attempt reconciler as "outcome unknown".</summary>
+        internal const int BookingMaxPolls = 6;
+
+        /// <summary>PreBook's updated total may differ from Validate's by this much (rounding) without being a price change.</summary>
+        internal const decimal PriceTolerance = 0.01m;
+
+        /// <summary>
+        /// How long BookSSR's PreBook token waits for the booking. Inside the 30 minutes the search's correlation id lives; the
+        /// token's own validity is not documented (open with CoreFares).
+        /// </summary>
+        internal static readonly TimeSpan PreBookTokenLifetime = TimeSpan.FromMinutes(25);
+
+        /// <summary>Redis key prefix of a waiting PreBook token: <c>{prefix}:{sessionId}:{searchIdentifier}:{flightOptionId}</c>.</summary>
+        internal const string PreBookKeyPrefix = "CoreFaresPreBook";
+
+        /// <summary>A <c>segmentIndex</c> of -1: the extra is not tied to one segment (PerItinerary / PerBooking).</summary>
+        internal const int WholeDirectionSegmentIndex = -1;
+
+        /// <summary>Direction markers of an extra not tied to a segment: product code prefix, else product name prefix.</summary>
+        internal const string OnwardCodePrefix = "OB_";
+        internal const string ReturnCodePrefix = "IB_";
+        internal const string OnwardNamePrefix = "OutBound";
+        internal const string ReturnNamePrefix = "InBound";
+
+        /// <summary><c>BaggageResponse.AncillaryType</c> of a bag chosen in the main baggage dropdown (2 = check-in extras).</summary>
+        internal const long BaggageAncillaryType = 1;
+
+        /// <summary>The JWT lives 30 minutes; it is reused for 28 so it never expires mid-call.</summary>
+        internal static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(30);
+        internal static readonly TimeSpan TokenSafetyMargin = TimeSpan.FromMinutes(2);
+
+        internal const string BaseUrlEndpointKey = "BaseUrl";
+        internal const string ResultCountConfigKey = "showresultcount";
+
+        internal const string AuthPath = "api/Auth/login";
+        internal const string SearchPath = "Air/Search";
+        internal const string ValidatePath = "Air/Validate";
+        internal const string FareRulesPath = "Air/FareRules";
+        internal const string BrandedFarePath = "Air/BrandedFare";
+        internal const string BookPath = "Air/Book";
+        internal const string PreBookPath = "Air/PreBook";
+        internal const string ConfirmBookPath = "Air/ConfirmBook";
+        internal const string GetBookingPath = "Air/GetBooking";
+
+        internal const string CorrelationHeader = "X-Correlation-ID";
+
+        /// <summary>
+        /// The auth header CoreFares reads: <c>Token: Bearer &lt;jwt&gt;</c> (staging 2026-12-09: <c>Authorization: Bearer</c> is
+        /// refused with "The token field is required", and a token without the scheme with "Token validation failed").
+        /// </summary>
+        internal const string TokenHeader = "Token";
+        internal const string TokenScheme = "Bearer";
+        internal const string JsonMediaType = "application/json";
+
+        internal const string TravelTypeOneWay = "OneWay";
+        internal const string TravelTypeRoundTrip = "RoundTrip";
+        internal const string TravelTypeMultiCity = "MultiCity";
+
+        internal const string CabinEconomy = "Economy";
+        internal const string CabinPremiumEconomy = "PremiumEconomy";
+        internal const string CabinBusiness = "Business";
+        internal const string CabinFirst = "First";
+
+        internal const string PaxTypeAdult = "ADT";
+        internal const string DirectOnlyMaxStops = "0";
+        internal const string DefaultFareType = "PUB";
+
+        /// <summary>Prefix of <c>SearchResult.JourneySellKey</c> for results built by this package.</summary>
+        internal const string JourneyKeyPrefix = "CoreFares";
+
+        /// <summary>Supplier archive (MinIO) bucket shared by every airline supplier.</summary>
+        internal const string LogBucket = "airlinelogs";
+        internal const string SearchCallName = "Search";
+        internal const string SearchRequestLogName = "SearchRequest";
+        internal const string SearchResponseLogName = "SearchResponse";
+        internal const string AuthResponseLogName = "AuthResponse";
+        internal const string RepriceCallName = "Reprice";
+        internal const string ValidateRequestLogName = "ValidateRequest";
+        internal const string ValidateResponseLogName = "ValidateResponse";
+        internal const string FareRulesCallName = "FareRules";
+        internal const string FareRulesRequestLogName = "FareRulesRequest";
+        internal const string FareRulesResponseLogName = "FareRulesResponse";
+        internal const string FareOptionsCallName = "FareOptions";
+        internal const string BrandedFareRequestLogName = "BrandedFareRequest";
+        internal const string BrandedFareResponseLogName = "BrandedFareResponse";
+        internal const string BookingCallName = "Booking";
+        internal const string BaggageCallName = "Baggage";
+        internal const string BookSsrCallName = "BookSSR";
+        internal const string BookRequestLogName = "BookRequest";
+        internal const string BookResponseLogName = "BookResponse";
+        internal const string PreBookRequestLogName = "PreBookRequest";
+        internal const string PreBookResponseLogName = "PreBookResponse";
+        internal const string ConfirmBookRequestLogName = "ConfirmBookRequest";
+        internal const string ConfirmBookResponseLogName = "ConfirmBookResponse";
+        internal const string GetBookingRequestLogName = "GetBookingRequest";
+        internal const string GetBookingResponseLogName = "GetBookingResponse";
+    }
+}

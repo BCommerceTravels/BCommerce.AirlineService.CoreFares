@@ -10,35 +10,38 @@ namespace BCommerce.AirlineService.CoreFares.Common
     /// </summary>
     internal static class CoreFaresConstants
     {
+        /// <summary>Deadline of every supplier call: 3 minutes (owner, 2026-12-13).</summary>
+        internal static readonly TimeSpan SupplierCallTimeout = TimeSpan.FromSeconds(180);
+
         /// <summary>Name of the IHttpClientFactory client the Airline API registers for this supplier.</summary>
         internal const string HttpClientName = "CoreFares";
 
-        /// <summary>Hard ceiling on the named client; each call also carries its own, shorter deadline.</summary>
-        internal static readonly TimeSpan HttpClientTimeout = TimeSpan.FromSeconds(60);
+        /// <summary>Hard ceiling on the named client; each call also carries its own deadline, the same 3 minutes.</summary>
+        internal static readonly TimeSpan HttpClientTimeout = SupplierCallTimeout;
 
         /// <summary>Deadline of the login call.</summary>
-        internal static readonly TimeSpan AuthCallTimeout = TimeSpan.FromSeconds(15);
+        internal static readonly TimeSpan AuthCallTimeout = SupplierCallTimeout;
 
-        /// <summary>Deadline of the search call; below the search executor's default per-supplier budget.</summary>
-        internal static readonly TimeSpan SearchCallTimeout = TimeSpan.FromSeconds(45);
+        /// <summary>Deadline of the search call.</summary>
+        internal static readonly TimeSpan SearchCallTimeout = SupplierCallTimeout;
 
         /// <summary>Deadline of the validate (reprice) call: one option, so well below search.</summary>
-        internal static readonly TimeSpan ValidateCallTimeout = TimeSpan.FromSeconds(30);
+        internal static readonly TimeSpan ValidateCallTimeout = SupplierCallTimeout;
 
-        /// <summary>Deadline of the fare-rules call: under the booking's 25 s fare-rule pre-fetch wait.</summary>
-        internal static readonly TimeSpan FareRulesCallTimeout = TimeSpan.FromSeconds(20);
+        /// <summary>Deadline of the fare-rules call.</summary>
+        internal static readonly TimeSpan FareRulesCallTimeout = SupplierCallTimeout;
 
         /// <summary>Deadline of the branded-fare call (FareOffers): one option, while the user waits on More Fares.</summary>
-        internal static readonly TimeSpan BrandedFareCallTimeout = TimeSpan.FromSeconds(20);
+        internal static readonly TimeSpan BrandedFareCallTimeout = SupplierCallTimeout;
 
-        /// <summary>Deadline of Book and ConfirmBook: under the named client's 60 s ceiling. Never re-sent when it passes.</summary>
-        internal static readonly TimeSpan BookCallTimeout = TimeSpan.FromSeconds(55);
+        /// <summary>Deadline of Book and ConfirmBook. Never re-sent when it passes.</summary>
+        internal static readonly TimeSpan BookCallTimeout = SupplierCallTimeout;
 
         /// <summary>Deadline of PreBook (no booking is confirmed by it).</summary>
-        internal static readonly TimeSpan PreBookCallTimeout = TimeSpan.FromSeconds(30);
+        internal static readonly TimeSpan PreBookCallTimeout = SupplierCallTimeout;
 
         /// <summary>Deadline of one GetBooking poll.</summary>
-        internal static readonly TimeSpan GetBookingCallTimeout = TimeSpan.FromSeconds(15);
+        internal static readonly TimeSpan GetBookingCallTimeout = SupplierCallTimeout;
 
         /// <summary>CoreFares: poll GetBooking every 10-30 s while a booking is in progress, never more often than every 10 s.</summary>
         internal static readonly TimeSpan BookingPollInterval = TimeSpan.FromSeconds(10);

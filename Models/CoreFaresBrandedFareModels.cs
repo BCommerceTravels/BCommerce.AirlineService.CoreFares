@@ -51,5 +51,18 @@ namespace BCommerce.AirlineService.CoreFares.Models
     {
         [JsonPropertyName("brandName")]
         public string? BrandName { get; init; }
+
+        [JsonPropertyName("brandFeatureDesc")]
+        public List<CoreFaresBrandFeatureDesc>? Descriptions { get; init; }
+    }
+
+    /// <summary>One feature included in a fare family (e.g. serviceGroup "SA", commercialName "PRE RESERVED SEAT ASSIGNMENT").</summary>
+    internal sealed class CoreFaresBrandFeatureDesc
+    {
+        [JsonPropertyName("serviceGroup")]
+        public string? ServiceGroup { get; init; }
+
+        [JsonPropertyName("commercialName")]
+        public string? CommercialName { get; init; }
     }
 }

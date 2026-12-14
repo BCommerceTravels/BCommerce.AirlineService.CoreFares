@@ -1,4 +1,5 @@
 using BCommerce.AirlineService.CoreFares.Providers;
+using BCommerce.Documents.Service;
 using BCommerce.Shared.DTOs;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,8 +13,10 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         /// <param name="bookingDelay">Replaces the wait between GetBooking polls (default: none).</param>
         /// <param name="preBookStore">Where BookSSR's PreBook token waits (default: a new empty in-memory store).</param>
-        internal static CoreFaresProvider Over(HttpMessageHandler handler, Func<TimeSpan, Task>? bookingDelay = null, ICoreFaresPreBookStore? preBookStore = null) =>
-            new(new FixedFactory(handler), new MemoryCache(new MemoryCacheOptions()), NullLogger<CoreFaresProvider>.Instance, ProviderTests.NoOpDocumentService.Create(),
+        /// <param name="documents">Where the supplier archive is written (default: nowhere).</param>
+        internal static CoreFaresProvider Over(HttpMessageHandler handler, Func<TimeSpan, Task>? bookingDelay = null, ICoreFaresPreBookStore? preBookStore = null,
+            IDocumentService? documents = null) =>
+            new(new FixedFactory(handler), new MemoryCache(new MemoryCacheOptions()), NullLogger<CoreFaresProvider>.Instance, documents ?? ProviderTests.NoOpDocumentService.Create(),
                 preBookStore ?? new FakePreBookStore())
             {
                 BookingDelay = bookingDelay ?? (_ => Task.CompletedTask),

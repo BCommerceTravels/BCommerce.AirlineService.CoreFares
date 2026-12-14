@@ -146,8 +146,52 @@ namespace BCommerce.AirlineService.CoreFares.Models
         [JsonPropertyName("paxId")]
         public long PaxId { get; init; }
 
+        [JsonPropertyName("firstName")]
+        public string? FirstName { get; init; }
+
+        [JsonPropertyName("lastName")]
+        public string? LastName { get; init; }
+
+        /// <summary>ADT, CHD or INF.</summary>
+        [JsonPropertyName("paxType")]
+        public string? PaxType { get; init; }
+
+        /// <summary>Set when the passport was given at Book (then TicketOrder need not send it again).</summary>
+        [JsonPropertyName("passportNumber")]
+        public string? PassportNumber { get; init; }
+
+        /// <summary>Filled only once the booking is Ticketed.</summary>
         [JsonPropertyName("tickets")]
         public List<CoreFaresTicket>? Tickets { get; init; }
+    }
+
+    /// <summary>Body of <c>POST /Air/TicketOrder</c>. <c>priceChangeAcceptance</c> is never sent: a new fare is never accepted automatically.</summary>
+    internal sealed class CoreFaresTicketOrderRequest
+    {
+        [JsonPropertyName("bookingId")]
+        public long BookingId { get; init; }
+
+        /// <summary>Only passengers CoreFares still needs a passport for; left out when none.</summary>
+        [JsonPropertyName("passengerPassportDetails")]
+        public List<CoreFaresPassportDetail>? PassengerPassportDetails { get; init; }
+    }
+
+    internal sealed class CoreFaresPassportDetail
+    {
+        [JsonPropertyName("paxId")]
+        public long PaxId { get; init; }
+
+        [JsonPropertyName("passportNumber")]
+        public string? PassportNumber { get; init; }
+
+        [JsonPropertyName("passportDOI")]
+        public string? PassportDoi { get; init; }
+
+        [JsonPropertyName("passportDOE")]
+        public string? PassportDoe { get; init; }
+
+        [JsonPropertyName("passportIssuedCountry")]
+        public string? PassportIssuedCountry { get; init; }
     }
 
     internal sealed class CoreFaresTicket
@@ -176,6 +220,10 @@ namespace BCommerce.AirlineService.CoreFares.Models
 
         [JsonPropertyName("isLCC")]
         public bool? IsLcc { get; init; }
+
+        /// <summary>True: passports left out at Book must be sent with TicketOrder.</summary>
+        [JsonPropertyName("passportRequiredAtTicketing")]
+        public bool PassportRequiredAtTicketing { get; init; }
 
         /// <summary>
         /// The hold lasts until this time (no timezone documented). Read as text so an unexpected format never makes a real

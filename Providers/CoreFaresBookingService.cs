@@ -61,7 +61,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         private static readonly CoreFaresApiClient.CoreFaresOperation ConfirmBookCall = new("confirm-book", CoreFaresConstants.ConfirmBookPath,
             CoreFaresConstants.BookCallTimeout, CoreFaresConstants.ConfirmBookRequestLogName, CoreFaresConstants.ConfirmBookResponseLogName);
 
-        private static readonly CoreFaresApiClient.CoreFaresOperation GetBookingCall = new("get-booking", CoreFaresConstants.GetBookingPath,
+        internal static readonly CoreFaresApiClient.CoreFaresOperation GetBookingCall = new("get-booking", CoreFaresConstants.GetBookingPath,
             CoreFaresConstants.GetBookingCallTimeout, CoreFaresConstants.GetBookingRequestLogName, CoreFaresConstants.GetBookingResponseLogName);
 
         private readonly CoreFaresApiClient _client;
@@ -307,7 +307,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         /// <summary>CoreFares' own error text of a refused call: <c>result.errorMessage</c>, else the top-level <c>errorMessage</c> or <c>message</c>.</summary>
-        private static string? ReadErrorText(string? body)
+        internal static string? ReadErrorText(string? body)
         {
             var inResult = ReadResult<CoreFaresBooking>(body)?.ErrorMessage;
             if (!string.IsNullOrWhiteSpace(inResult) || string.IsNullOrWhiteSpace(body))
@@ -326,7 +326,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             }
         }
 
-        private static string SupplierText(string? text)
+        internal static string SupplierText(string? text)
         {
             string trimmed = text?.Trim() ?? string.Empty;
             if (trimmed.Length == 0)

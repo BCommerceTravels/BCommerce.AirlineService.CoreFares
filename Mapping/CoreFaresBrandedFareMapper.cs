@@ -21,6 +21,12 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
     {
         private const decimal Tolerance = 0.01m;
         private const string UnnamedBrand = "Brand {0}";
+        private const string FeaturesHeading = " includes:";
+        private const string FeatureBullet = "• ";
+
+        /// <summary>The web shows only the text after a <c>|</c> in <c>SegmentFareType</c>, so a brand name never carries one.</summary>
+        private const string UiFareTypeSeparator = "|";
+        private const string UiSafeSeparator = "/";
 
         /// <returns>The tiers, or <c>null</c> when the answer is for another option.</returns>
         public static CoreFaresBrandedFareOutcome? Map(CoreFaresBrandedFareResult answer, SearchResult searched, CoreFaresJourneyKey key, out string reason)
@@ -87,6 +93,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
             reason = string.Empty;
             decimal tax = totalFare - baseFare;
+            string brandName = BrandName(family, brandId);
             return new SearchResult
             {
                 Request = searched.Request,
@@ -96,13 +103,13 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 JourneySellKey = (key with { BrandId = brandId }).Format(),
                 SolutionKey = searched.SolutionKey,
                 SolutionId = searched.SolutionId,
-                Flights = FamilyFlights(searched.Flights, family),
+                Flights = FamilyFlights(searched.Flights, family, brandName),
                 Airline = searched.Airline,
                 ValidatingAirline = searched.ValidatingAirline,
                 IsLCC = searched.IsLCC,
                 NonRefundable = true,
                 EticketEligible = searched.EticketEligible,
-                FareType = BrandName(family, brandId),
+                FareType = brandName,
                 FareRules = new List<FareRule>(),
                 FareBreakdown = breakdown.ToArray(),
                 BaseFare = (double)baseFare,
@@ -129,16 +136,24 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             };
         }
 
-        /// <summary>The searched flights (a copy) with the family's booking / cabin class and its adult baggage on every segment.</summary>
-        private static FlightInfo[][] FamilyFlights(FlightInfo[][]? searched, CoreFaresFareFamily family)
+        /// <summary>
+        /// The searched flights (a copy) with, on every segment, the family's booking / cabin class, its adult baggage, its
+        /// brand name (<c>SegmentFareType</c>: the fare type the web shows) and its included features (<c>MarketingAgent</c>:
+        /// the web's fare-details popup).
+        /// </summary>
+        private static FlightInfo[][] FamilyFlights(FlightInfo[][]? searched, CoreFaresFareFamily family, string brandName)
         {
             var flights = JsonSerializer.Deserialize<FlightInfo[][]>(JsonSerializer.Serialize(searched ?? Array.Empty<FlightInfo[]>()))
                 ?? Array.Empty<FlightInfo[]>();
+            string segmentFareType = brandName.Replace(UiFareTypeSeparator, UiSafeSeparator);
+            string? features = FeaturesText(family, brandName);
             foreach (var group in flights.Where(g => g is { Length: > 0 }))
             {
                 string journeyPair = AirportCode(group[0].Origin) + AirportCode(group[^1].Destination);
                 foreach (var segment in group)
                 {
+                    segment.SegmentFareType = segmentFareType;
+                    segment.MarketingAgent = features;
                     segment.BookingClass = CoreFaresSearchResultMapper.Trimmed(family.BookingClass) ?? segment.BookingClass;
                     segment.CabinClass = CoreFaresSearchResultMapper.Trimmed(family.CabinClass) ?? segment.CabinClass;
                     var allowance = CoreFaresSearchResultMapper.FindAdultBaggage(family.Baggage,
@@ -175,6 +190,32 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         private static string BrandName(CoreFaresFareFamily family, long brandId) =>
             CoreFaresSearchResultMapper.Trimmed(family.Features?.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f?.BrandName))?.BrandName)
             ?? string.Format(CultureInfo.InvariantCulture, UnnamedBrand, brandId);
+
+        /// <summary>
+        /// "&lt;brand&gt; includes:" and one "• &lt;commercialName&gt;" line per distinct feature of every <c>brandFeature</c> entry
+        /// (the Amadeus format the web already shows); <c>null</c> when the family lists none.
+        /// </summary>
+        internal static string? FeaturesText(CoreFaresFareFamily family, string brandName)
+        {
+            var names = (family.Features ?? Enumerable.Empty<CoreFaresBrandFeature?>())
+                .SelectMany(f => f?.Descriptions ?? Enumerable.Empty<CoreFaresBrandFeatureDesc?>())
+                .Select(d => CoreFaresSearchResultMapper.Trimmed(d?.CommercialName))
+                .OfType<string>()
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (names.Count == 0)
+            {
+                return null;
+            }
+
+            var text = new System.Text.StringBuilder().Append(brandName).Append(FeaturesHeading).Append("\n\n");
+            foreach (var name in names)
+            {
+                text.Append(FeatureBullet).Append(name).Append('\n');
+            }
+
+            return text.ToString();
+        }
 
         private static string AirportCode(Airport? airport) => (airport?.AirportCode ?? string.Empty).Trim().ToUpperInvariant();
     }

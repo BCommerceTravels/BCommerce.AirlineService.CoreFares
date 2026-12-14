@@ -31,10 +31,15 @@ namespace BCommerce.AirlineService.CoreFares.Common
                 ["Ticketed"] = CoreFaresBookingPhase.Ticketed,
                 ["UnConfirmed"] = CoreFaresBookingPhase.NotBooked,
                 ["Failed"] = CoreFaresBookingPhase.NotBooked,
-                ["Cancelled"] = CoreFaresBookingPhase.NotBooked
+                [Cancelled] = CoreFaresBookingPhase.NotBooked
             };
+
+        internal const string Cancelled = "Cancelled";
 
         public static CoreFaresBookingPhase PhaseOf(string? status) =>
             status != null && Phases.TryGetValue(status.Trim(), out var phase) ? phase : CoreFaresBookingPhase.Unrecognised;
+
+        /// <summary>The one status that proves a release: CoreFares no longer holds the seats.</summary>
+        public static bool IsCancelled(string? status) => string.Equals(status?.Trim(), Cancelled, StringComparison.OrdinalIgnoreCase);
     }
 }

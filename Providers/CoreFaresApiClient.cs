@@ -78,18 +78,20 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return cached;
             }
 
+            var body = JsonSerializer.Serialize(new CoreFaresAuthRequest { Username = account.UserName, Password = account.Password }, JsonOptions);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{account.BaseUrl}/{CoreFaresConstants.AuthPath}")
+            {
+                Content = new StringContent(body, Encoding.UTF8, CoreFaresConstants.JsonMediaType)
+            };
+            await _archive(CoreFaresConstants.AuthRequestLogName, CoreFaresLogEntry.Request(request, body)).ConfigureAwait(false);
+
             using var deadline = new CancellationTokenSource(CoreFaresConstants.AuthCallTimeout);
             var stopwatch = Stopwatch.StartNew();
             try
             {
-                var body = JsonSerializer.Serialize(new CoreFaresAuthRequest { Username = account.UserName, Password = account.Password }, JsonOptions);
-                using var request = new HttpRequestMessage(HttpMethod.Post, $"{account.BaseUrl}/{CoreFaresConstants.AuthPath}")
-                {
-                    Content = new StringContent(body, Encoding.UTF8, CoreFaresConstants.JsonMediaType)
-                };
                 using var response = await _httpClient.SendAsync(request, deadline.Token).ConfigureAwait(false);
                 var responseBody = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
-                await _archive(CoreFaresConstants.AuthResponseLogName, SupplierLogRedactor.RedactJson(responseBody)).ConfigureAwait(false);
+                await _archive(CoreFaresConstants.AuthResponseLogName, CoreFaresLogEntry.Response(response, responseBody, stopwatch.ElapsedMilliseconds)).ConfigureAwait(false);
 
                 var token = response.IsSuccessStatusCode ? ReadToken(responseBody) : null;
                 if (string.IsNullOrEmpty(token))
@@ -105,6 +107,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException)
             {
+                if (ex is not JsonException)
+                {
+                    await _archive(CoreFaresConstants.AuthResponseLogName, CoreFaresLogEntry.NoResponse(request, ex, stopwatch.ElapsedMilliseconds)).ConfigureAwait(false);
+                }
+
                 _logger.LogError(ex, "CoreFares login call failed. ElapsedMs={ElapsedMs} SessionId={SessionId}", stopwatch.ElapsedMilliseconds, sessionId);
                 return null;
             }
@@ -202,19 +209,14 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         /// <summary>
-        /// Sends one operation with the account's token (a body is archived first). A 401 (token revoked or expired early: the
+        /// Sends one operation with the account's token; each request and its answer are archived. A 401 (token revoked or expired early: the
         /// request was not processed) drops the cached token, logs in again and sends once more. Every other outcome is returned
         /// as it is and never re-sent: a booking call must not be repeated.
         /// </summary>
         internal async Task<CoreFaresCall> SendAuthorizedAsync(CoreFaresAccount account, CoreFaresOperation operation, HttpMethod method, string? body,
             string correlationId, string sessionId)
         {
-            if (body != null)
-            {
-                await _archive(operation.RequestLogName, body).ConfigureAwait(false);
-            }
-
-            var first = await SendOnceAsync(account, operation, method, body, correlationId, sessionId).ConfigureAwait(false);
+            var first =await SendOnceAsync(account, operation, method, body, correlationId, sessionId).ConfigureAwait(false);
             if (first.Status != HttpStatusCode.Unauthorized)
             {
                 return first;
@@ -234,24 +236,25 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return CoreFaresCall.NotSent;
             }
 
+            using var request = new HttpRequestMessage(method, $"{account.BaseUrl}/{operation.Path}");
+            if (body != null)
+            {
+                request.Content = new StringContent(body, Encoding.UTF8, CoreFaresConstants.JsonMediaType);
+            }
+
+            request.Headers.TryAddWithoutValidation(CoreFaresConstants.TokenHeader, $"{CoreFaresConstants.TokenScheme} {token}");
+            request.Headers.TryAddWithoutValidation(CoreFaresConstants.CorrelationHeader, correlationId);
+            request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("gzip"));
+            request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("deflate"));
+            await _archive(operation.RequestLogName, CoreFaresLogEntry.Request(request, body)).ConfigureAwait(false);
+
             using var deadline = new CancellationTokenSource(operation.Timeout);
             var stopwatch = Stopwatch.StartNew();
             try
             {
-                using var request = new HttpRequestMessage(method, $"{account.BaseUrl}/{operation.Path}");
-                if (body != null)
-                {
-                    request.Content = new StringContent(body, Encoding.UTF8, CoreFaresConstants.JsonMediaType);
-                }
-
-                request.Headers.TryAddWithoutValidation(CoreFaresConstants.TokenHeader, $"{CoreFaresConstants.TokenScheme} {token}");
-                request.Headers.TryAddWithoutValidation(CoreFaresConstants.CorrelationHeader, correlationId);
-                request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("gzip"));
-                request.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("deflate"));
-
                 using var response = await _httpClient.SendAsync(request, deadline.Token).ConfigureAwait(false);
                 var responseBody = await response.Content.ReadAsStringAsync(deadline.Token).ConfigureAwait(false);
-                await _archive(operation.ResponseLogName, responseBody).ConfigureAwait(false);
+                await _archive(operation.ResponseLogName, CoreFaresLogEntry.Response(response, responseBody, stopwatch.ElapsedMilliseconds)).ConfigureAwait(false);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -265,6 +268,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             }
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
             {
+                await _archive(operation.ResponseLogName, CoreFaresLogEntry.NoResponse(request, ex, stopwatch.ElapsedMilliseconds)).ConfigureAwait(false);
                 _logger.LogError(ex, "CoreFares {Operation} call failed or passed its deadline. ElapsedMs={ElapsedMs} SessionId={SessionId}",
                     operation.Name, stopwatch.ElapsedMilliseconds, sessionId);
                 return CoreFaresCall.Lost;

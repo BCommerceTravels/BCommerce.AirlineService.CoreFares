@@ -90,7 +90,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 yield break;
             }
 
-            string who = $"Passenger {position}:";
+            string who = Who(position);
             if (passenger.Type == PassengerType.Infant)
             {
                 yield return $"{who} extras cannot be added for an infant.";
@@ -123,7 +123,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
         private static IEnumerable<string> Problems(FlightPassenger passenger, int position, Requirement requirement)
         {
-            string who = $"Passenger {position}:";
+            string who = Who(position);
             if (string.IsNullOrWhiteSpace(passenger.FirstName)) yield return $"{who} first name is required.";
             if (string.IsNullOrWhiteSpace(passenger.LastName)) yield return $"{who} last name is required.";
             if (passenger.DateOfBirth == default) yield return $"{who} date of birth is required.";
@@ -134,11 +134,19 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 yield break;
             }
 
+            foreach (var problem in PassportProblems(passenger, who, requirement.IssueDate))
+            {
+                yield return problem;
+            }
+        }
+
+        private static IEnumerable<string> PassportProblems(FlightPassenger passenger, string who, bool issueDate)
+        {
             if (IsNationalId(passenger)) yield return $"{who} a passport is required for this fare (an identity card is not accepted).";
             if (string.IsNullOrWhiteSpace(passenger.PassportNo)) yield return $"{who} passport number is required.";
             if (passenger.PassportExpiry == default) yield return $"{who} passport expiry date is required.";
             if (CountryCode(passenger.Country) == null) yield return $"{who} passport issuing country is required.";
-            if (requirement.IssueDate && passenger.DateOfIssuence == default) yield return $"{who} passport issue date is required.";
+            if (issueDate && passenger.DateOfIssuence == default) yield return $"{who} passport issue date is required.";
         }
 
         private static CoreFaresBookPassenger ToCoreFares(FlightPassenger passenger, FlightPassenger lead, IReadOnlyList<CoreFaresAncillary> offered)
@@ -168,6 +176,33 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 Ancillaries = ChosenExtras(passenger, offered)
             };
         }
+
+        /// <summary>
+        /// TicketOrder's passport entry for one traveller CoreFares still needs a passport for (design doc §7g), or <c>null</c>
+        /// with <paramref name="problem"/> naming what is missing (no PII in the text).
+        /// </summary>
+        internal static CoreFaresPassportDetail? PassportAtTicketing(FlightPassenger passenger, long paxId, int position, out string problem)
+        {
+            problem = string.Join(" ", PassportProblems(passenger, Who(position), issueDate: false));
+            if (problem.Length > 0)
+            {
+                return null;
+            }
+
+            return new CoreFaresPassportDetail
+            {
+                PaxId = paxId,
+                PassportNumber = passenger.PassportNo.Trim(),
+                PassportDoe = Date(passenger.PassportExpiry),
+                PassportDoi = Date(passenger.DateOfIssuence),
+                PassportIssuedCountry = CountryCode(passenger.Country)
+            };
+        }
+
+        private static string Who(int position) => $"Passenger {position}:";
+
+        /// <summary>CoreFares' pax type of a traveller (ADT for Adult and Senior, CHD, INF).</summary>
+        internal static string PaxTypeOf(PassengerType type) => PaxType(type);
 
         private static bool IsNationalId(FlightPassenger passenger) =>
             string.Equals(passenger.DocType?.Trim(), NationalIdDocType, StringComparison.OrdinalIgnoreCase);

@@ -21,8 +21,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             var flight = booking.Flight!;
             string bookingId = booking.BookingId.ToString(CultureInfo.InvariantCulture);
             string reference = booking.ReferenceNumber?.Trim() ?? string.Empty;
-            string pnr = FirstNonEmpty(flight.Pnr, flight.Segments.Select(segment => segment.AirlinePnr).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)), reference)
-                ?? bookingId;
+            string pnr = PnrOf(booking) ?? bookingId;
 
             itinerary.PNR = pnr;
             itinerary.SupplierLocatorCode = bookingId;
@@ -72,6 +71,11 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             ProdType = ProductType.Flight,
             FlightItinerary = itinerary
         };
+
+        /// <summary>The booking's PNR: CoreFares' pnr, else the first airline PNR, else the CoreFares reference; null when none is sent.</summary>
+        internal static string? PnrOf(CoreFaresBooking booking) =>
+            FirstNonEmpty(booking.Flight?.Pnr, booking.Flight?.Segments.Select(segment => segment.AirlinePnr).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)),
+                booking.ReferenceNumber);
 
         private static string? FirstNonEmpty(params string?[] values) =>
             values.Select(value => value?.Trim()).FirstOrDefault(value => !string.IsNullOrEmpty(value));

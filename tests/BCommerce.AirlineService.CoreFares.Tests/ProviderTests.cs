@@ -57,9 +57,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             var answers = new[]
             {
                 await provider.GetSeatAvailableSSR(new SearchResult(), "DEL", "BLR", new SeatAvailabilityResp(), string.Empty),
-                await provider.Ticket(new FlightItinerary(), new Dictionary<string, string>(), new object()),
                 await provider.GetMealDetails(new SearchResult()),
-                await provider.CancelFlightItinerary("PNR", "x"),
                 await provider.VoidTicket("a", "PNR", "u")
             };
 

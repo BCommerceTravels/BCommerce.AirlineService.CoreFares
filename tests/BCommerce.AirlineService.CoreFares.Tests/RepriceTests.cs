@@ -68,12 +68,18 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             var tierKey = new CoreFaresJourneyKey(SearchId, OptionId, Correlation, 299299).Format();
             var tier = Cached(tierKey);
             tier.FareType = "ECONOMY VALUE";
+            // The tier's one segment (DEL-BLR, as Validate answers it) carries the brand name and features FareOffers set.
+            tier.Flights = new[] { new[] { new FlightInfo { SegmentFareType = "ECONOMY VALUE", MarketingAgent = "ECONOMY VALUE includes:\n\n• CHANGEABLE TICKET\n" } } };
+
             _handler.Enqueue(HttpStatusCode.OK, LoginOk).Enqueue(HttpStatusCode.OK, ValidateBody());
 
             var repriced = Assert.IsType<SearchResult>(Assert.IsType<ApiOkResponse>(await Provider().RePrice(tier)).Result);
 
             Assert.Equal(299299, JsonDocument.Parse(_handler.Requests[1].Body!).RootElement.GetProperty("brandId").GetInt64());
             Assert.Equal(("ECONOMY VALUE", tierKey), (repriced.FareType, repriced.JourneySellKey));
+            Assert.NotEmpty(repriced.Flights.SelectMany(g => g));
+            Assert.All(repriced.Flights.SelectMany(g => g), segment =>
+                Assert.Equal(("ECONOMY VALUE", "ECONOMY VALUE includes:\n\n• CHANGEABLE TICKET\n"), (segment.SegmentFareType, segment.MarketingAgent)));
             Assert.Contains(tierKey, repriced.TransactionIdentifier); // the booking sends the same brand id
         }
 
@@ -88,6 +94,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             Assert.True(repriced.IsBrandedFare);
             Assert.Equal("PUB", repriced.FareType);
+            Assert.All(repriced.Flights.SelectMany(g => g), segment => Assert.Null(segment.MarketingAgent)); // a search row has no brand features
         }
 
         [Fact]

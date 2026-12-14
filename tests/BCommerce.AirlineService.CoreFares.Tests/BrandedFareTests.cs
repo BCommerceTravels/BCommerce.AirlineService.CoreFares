@@ -39,12 +39,14 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         /// <summary>The cached search row FareOffers is asked about.</summary>
         private static SearchResult Searched(bool branded = true) => Search(Option(branded: branded)).Results.Single();
 
-        private static string Family(long? brandId, string? brandName, decimal adultBase, string bookingClass = "R", decimal? totalBase = null, string baggage = "") =>
+        private static string Family(long? brandId, string? brandName, decimal adultBase, string bookingClass = "R", decimal? totalBase = null, string baggage = "",
+            params string[] features) =>
             "{" + (brandId == null ? "" : "\"brandid\":" + brandId + ",") + "\"cabinClass\":\"Economy\",\"bookingClass\":\"" + bookingClass + "\"," +
             "\"baggageDetails\":[" + baggage + "]," +
             "\"airCalculatedFlightFare\":[{\"singleAdtBaseFare\":" + Num(adultBase) + ",\"singleAdtTax\":465.77,\"adtCount\":1,\"singleAdtGST\":18.00," +
             "\"totalBaseFare\":" + Num(totalBase ?? adultBase) + ",\"totalTax\":465.77,\"branchCurrency\":\"INR\"}]," +
-            "\"brandFeature\":[" + (brandName == null ? "" : "{\"brandName\":\"" + brandName + "\",\"brandFeatureDesc\":[]}") + "]}";
+            "\"brandFeature\":[" + (brandName == null ? "" : "{\"brandName\":\"" + brandName + "\",\"brandFeatureDesc\":[" +
+            string.Join(",", features.Select(f => "{\"serviceGroup\":\"BF\",\"commercialName\":\"" + f + "\"}")) + "]}") + "]}";
 
         private static string Num(decimal value) => value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -167,6 +169,63 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             var unnamed = Tiers(await ConfiguredProvider.Over(_handler).GetFareOptions(Searched()))[1];
 
             Assert.Equal(("R", "15 KGs", "7 KGs"), (unnamed.Flights[0][0].BookingClass, unnamed.Flights[0][0].DefaultBaggage, unnamed.Flights[0][0].CarryOnBaggage));
+        }
+
+        // ---- brand name and features on the segments (what the web shows) ----
+
+        private static SearchResult OnlyTier(string family) =>
+            Assert.Single(CoreFaresBrandedFareMapper.Map(Read(BrandedAnswer(families: family)), Searched(),
+                new CoreFaresJourneyKey(SearchId, OptionId, Correlation), out _)!.Tiers);
+
+        [Fact]
+        public void Every_tier_segment_carries_the_brand_name_and_its_features_as_the_web_shows_them()
+        {
+            var tier = OnlyTier(Family(335, "ECO FLEX", 3000m, bookingClass: "U",
+                features: new[] { "PRE RESERVED SEAT ASSIGNMENT", "CHANGEABLE TICKET", "FREE CHECKED BAGGAGE ALLOWANCE", "changeable ticket" }));
+
+            var segments = tier.Flights.SelectMany(g => g).ToList();
+            Assert.NotEmpty(segments);
+            Assert.All(segments, segment => Assert.Equal(
+                ("ECO FLEX", "ECO FLEX includes:\n\n• PRE RESERVED SEAT ASSIGNMENT\n• CHANGEABLE TICKET\n• FREE CHECKED BAGGAGE ALLOWANCE\n"),
+                (segment.SegmentFareType, segment.MarketingAgent)));
+            Assert.Equal("ECO FLEX", tier.FareType);
+            Assert.All(Searched().Flights.SelectMany(g => g), s => Assert.Null(s.MarketingAgent)); // search rows carry no features
+        }
+
+        [Fact]
+        public void Features_of_every_brand_feature_entry_are_listed_once()
+        {
+            var family = Read(BrandedAnswer(families: "{\"brandid\":5,\"bookingClass\":\"U\",\"airCalculatedFlightFare\":[{\"singleAdtBaseFare\":3000,\"singleAdtTax\":465.77,\"adtCount\":1,\"branchCurrency\":\"INR\"}]," +
+                "\"brandFeature\":[{\"brandName\":\"ECO CLASSIC\",\"brandFeatureDesc\":[{\"commercialName\":\"PRE RESERVED SEAT ASSIGNMENT\"},{\"commercialName\":\" \"}]}," +
+                "{\"brandName\":null,\"brandFeatureDesc\":[{\"commercialName\":\"FREE CHECKED BAGGAGE ALLOWANCE\"},{\"commercialName\":\"PRE RESERVED SEAT ASSIGNMENT\"}]},null]}")).FareFamilies![0];
+
+            Assert.Equal("ECO CLASSIC includes:\n\n• PRE RESERVED SEAT ASSIGNMENT\n• FREE CHECKED BAGGAGE ALLOWANCE\n",
+                CoreFaresBrandedFareMapper.FeaturesText(family, "ECO CLASSIC"));
+        }
+
+        [Fact]
+        public void A_brand_without_features_shows_its_name_and_leaves_the_features_empty()
+        {
+            var segment = OnlyTier(Family(334, "Publish", 3000m, bookingClass: "U")).Flights[0][0];
+
+            Assert.Equal(("Publish", (string?)null), (segment.SegmentFareType, segment.MarketingAgent));
+        }
+
+        [Fact]
+        public void A_brand_name_with_a_pipe_is_not_cut_by_the_web()
+        {
+            var segment = OnlyTier(Family(336, "ECO | PLUS", 3000m, bookingClass: "U", features: new[] { "MEAL" })).Flights[0][0];
+
+            Assert.Equal("ECO / PLUS", segment.SegmentFareType);
+            Assert.StartsWith("ECO | PLUS includes:", segment.MarketingAgent);
+        }
+
+        [Fact]
+        public void An_unnamed_family_shows_its_brand_id()
+        {
+            var segment = OnlyTier(Family(300300, null, 3200m, bookingClass: "U")).Flights[0][0];
+
+            Assert.Equal(("Brand 300300", (string?)null), (segment.SegmentFareType, segment.MarketingAgent));
         }
 
         [Fact]

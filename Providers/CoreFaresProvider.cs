@@ -16,9 +16,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
     /// Flight provider for CoreFares (Xtream API, https://developers.corefares.net).
     ///
     /// Implemented: authentication, search (one-way, round trip, multi-city), reprice (Validate), fare rules, extra baggage
-    /// (from Validate), BookSSR (PreBook) and booking (a hold of a non-LCC fare). Like GetFares / Seeru it emits RAW supplier-currency amounts and the Airline API's
-    /// central pricer converts them. Every other operation answers "not available yet" (ticketing included), so the
-    /// supplier must not be enabled for real agents before ticketing is built.
+    /// (from Validate), BookSSR (PreBook), booking (a hold of a non-LCC fare), release PNR (Cancel of that hold) and ticketing
+    /// (TicketOrder of that hold). Like GetFares / Seeru it emits RAW supplier-currency amounts and the Airline API's
+    /// central pricer converts them. Every other operation answers "not available yet".
     ///
     /// The provider runs only for agents whose session holds a supplier row named "CoreFares"
     /// (ConfigurationHelper.FindSupplier), so it has no effect on any other supplier.
@@ -34,7 +34,6 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         private readonly ILogger<CoreFaresProvider> _logger;
         private readonly IDocumentService _documentService;
         private readonly ICoreFaresPreBookStore _preBookStore;
-        private string _callName = string.Empty;
 
         /// <param name="cache">The Airline API's tenant-scoped Redis: BookSSR's PreBook token waits there for the booking.</param>
         public CoreFaresProvider(IHttpClientFactory httpClientFactory, IMemoryCache tokenCache, ILogger<CoreFaresProvider> logger, IDocumentService documentService,
@@ -65,8 +64,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         public async Task<List<SearchResult>> GetSearchResults(SearchRequest searchRequest)
         {
-            _callName = CoreFaresConstants.SearchCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
             _logger.LogInformation("CoreFares search starting. Origin={Origin} Destination={Destination} Type={Type} SessionId={SessionId}",
                 searchRequest?.Segments?.FirstOrDefault()?.Origin, searchRequest?.Segments?.FirstOrDefault()?.Destination, searchRequest?.Type, sessionId);
 
@@ -116,8 +114,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> RePrice(SearchResult results)
         {
-            _callName = CoreFaresConstants.RepriceCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
 
             if (results?.Request == null || !CoreFaresJourneyKey.TryParse(results.JourneySellKey, out var key))
             {
@@ -166,8 +163,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> GetFareRuleList(SearchResult results)
         {
-            _callName = CoreFaresConstants.FareRulesCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
 
             if (results == null || !CoreFaresJourneyKey.TryParse(results.JourneySellKey, out var key))
             {
@@ -213,8 +209,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> GetFareOptions(SearchResult results)
         {
-            _callName = CoreFaresConstants.FareOptionsCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
 
             if (results?.Request == null || !CoreFaresJourneyKey.TryParse(results.JourneySellKey, out var key))
             {
@@ -273,8 +268,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> Booking(FlightItinerary itinerary, string TransactionIdentifier, SessionData sessionData)
         {
-            _callName = CoreFaresConstants.BookingCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
 
             var facts = CoreFaresValidationFacts.TryRead(TransactionIdentifier);
             if (itinerary == null || facts == null || !CoreFaresJourneyKey.TryParse(facts.JourneyKey, out var key))
@@ -366,8 +360,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public Task<ApiResponseHandler> GetBaggageDetails(SearchResult results)
         {
-            _callName = CoreFaresConstants.BaggageCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
             var facts = CoreFaresValidationFacts.TryRead(results?.TransactionIdentifier);
             if (results == null || facts == null)
             {
@@ -393,8 +386,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> BookSSR(FlightItinerary itinerary, SearchResult results)
         {
-            _callName = CoreFaresConstants.BookSsrCallName;
-            string sessionId = providerSessionData?.SessionId ?? string.Empty;
+            string sessionId = LogSessionId();
             var facts = CoreFaresValidationFacts.TryRead(results?.TransactionIdentifier);
             if (itinerary == null || facts == null || string.IsNullOrWhiteSpace(sessionId) || !CoreFaresJourneyKey.TryParse(facts.JourneyKey, out var key))
             {
@@ -450,6 +442,79 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         #endregion
 
+        #region Ticketing (TicketOrder)
+
+        internal const string TicketMissingBookingIdMessage = "This booking has no CoreFares booking id, so it can't be ticketed online. Nothing was ticketed.";
+        internal const string TicketNotConfiguredMessage = "CoreFares is not set up for this agency, so nothing was ticketed.";
+
+        /// <summary>
+        /// Pay Now on a CoreFares hold (design doc §7g): the booking id is the itinerary's SupplierLocatorCode, stored at hold.
+        /// An error answer always means nothing was ticketed; an unproven outcome answers InProgress (see
+        /// <see cref="CoreFaresTicketingService"/>). <paramref name="ticketData"/> and <paramref name="importResponse"/> are unused.
+        /// </summary>
+        public async Task<ApiResponseHandler> Ticket(FlightItinerary itineraryDB, Dictionary<string, string> ticketData, object importResponse)
+        {
+            string sessionId = LogSessionId();
+            _logger.LogInformation("CoreFares ticketing starting. PNR={PNR} BookingId={BookingId} SessionId={SessionId}", itineraryDB?.PNR, itineraryDB?.SupplierLocatorCode, sessionId);
+
+            if (itineraryDB == null || !TryReadBookingId(itineraryDB.SupplierLocatorCode, out long bookingId))
+            {
+                _logger.LogWarning("CoreFares ticketing refused: no usable CoreFares booking id. PNR={PNR} SessionId={SessionId}", itineraryDB?.PNR, sessionId);
+                return new ApiErrorResponse(TicketMissingBookingIdMessage);
+            }
+
+            var account = ResolveAccount();
+            if (account == null)
+            {
+                return new ApiErrorResponse(TicketNotConfiguredMessage);
+            }
+
+            var service = new CoreFaresTicketingService(CreateClient(), _logger, BookingDelay);
+            return await service.TicketAsync(new CoreFaresTicketingContext(account, bookingId, itineraryDB, sessionId)).ConfigureAwait(false);
+        }
+
+        /// <summary>CoreFares' bookingId as we store it (SupplierLocatorCode / the release's pnrType): a positive whole number.</summary>
+        private static bool TryReadBookingId(string? stored, out long bookingId) =>
+            long.TryParse(stored?.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out bookingId) && bookingId > 0;
+
+        #endregion
+
+        #region Release PNR (Cancel)
+
+        internal const string ReleasePnrMessage = "PNR Cancelled";
+        internal const string MissingBookingIdMessage = "This booking has no CoreFares booking id, so it can't be released online. Nothing was changed.";
+        internal const string ReleaseNotConfiguredMessage = "CoreFares is not set up for this agency, so nothing was cancelled.";
+
+        /// <summary>
+        /// Release PNR of a CoreFares hold (design doc §7f). The Airline API passes the stored PNR as <paramref name="pnr"/>
+        /// (echoed back for its PNR match) and the CoreFares <c>bookingId</c> (SupplierLocatorCode) as <paramref name="pnrType"/>.
+        /// Released only when CoreFares shows the booking Cancelled; every other outcome is an error and the booking is left as it is.
+        /// </summary>
+        public async Task<ApiResponseHandler> CancelFlightItinerary(string pnr, string pnrType)
+        {
+            string sessionId = LogSessionId();
+            _logger.LogInformation("CoreFares release starting. PNR={PNR} BookingId={BookingId} SessionId={SessionId}", pnr, pnrType, sessionId);
+
+            if (!TryReadBookingId(pnrType, out long bookingId))
+            {
+                _logger.LogWarning("CoreFares release refused: no usable CoreFares booking id. PNR={PNR} SessionId={SessionId}", pnr, sessionId);
+                return new ApiErrorResponse(MissingBookingIdMessage);
+            }
+
+            var account = ResolveAccount();
+            if (account == null)
+            {
+                return new ApiErrorResponse(ReleaseNotConfiguredMessage);
+            }
+
+            var outcome = await new CoreFaresReleaseService(CreateClient(), _logger).ReleaseAsync(account, bookingId, sessionId).ConfigureAwait(false);
+            return outcome.Released
+                ? new ApiOkResponse(new ReleasePnrResponse { PNR = pnr, Message = ReleasePnrMessage })
+                : new ApiErrorResponse(outcome.Message);
+        }
+
+        #endregion
+
         #region Configuration, HTTP and logging
 
         /// <summary>The configured account, or <c>null</c> (logged) when the supplier row is incomplete.</summary>
@@ -463,7 +528,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(userName) || string.IsNullOrEmpty(password))
             {
                 _logger.LogError("CoreFares supplier configuration incomplete. HasBaseUrl={HasBaseUrl} HasUserName={HasUserName} HasPassword={HasPassword} SessionId={SessionId}",
-                    !string.IsNullOrWhiteSpace(baseUrl), !string.IsNullOrWhiteSpace(userName), !string.IsNullOrEmpty(password), providerSessionData?.SessionId);
+                    !string.IsNullOrWhiteSpace(baseUrl), !string.IsNullOrWhiteSpace(userName), !string.IsNullOrEmpty(password), LogSessionId());
                 return null;
             }
 
@@ -497,22 +562,40 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         /// <summary>
-        /// Supplier archive: airlinelogs/CoreFares/dd-MMM-yyyy/{CallName}_{SessionId}/{name}_{user}_{time}.json.
-        /// Callers hand over only redacted or credential-free payloads. An archive failure never fails the search.
+        /// Supplier archive, laid out as the Amadeus package does it: airlinelogs/{folder}/{name}_{user}_{time}.json, with
+        /// one folder per booking (see <see cref="LogFolderPath"/>). <paramref name="content"/> is already masked
+        /// (<see cref="CoreFaresLogEntry"/>). An archive failure never fails the call.
         /// </summary>
         private async Task ArchiveAsync(string name, string content)
         {
             try
             {
                 var now = DateTime.Now;
-                var folder = $"{BookingSource.CoreFares}/{now:dd-MMM-yyyy}/{_callName}_{providerSessionData?.SessionId}";
-                var path = $"{folder}/{name}_{providerSessionData?.AppUserId}_{now:ddMMyyyy_HHmmss}.json";
+                var path = $"{LogFolderPath(now)}/{name}_{providerSessionData?.AppUserId}_{now:ddMMyyyy_HHmmssfff}.json";
                 await _documentService.WriteLog(CoreFaresConstants.LogBucket, path, content, "json").ConfigureAwait(false);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "CoreFares archive write failed. Name={Name} SessionId={SessionId}", name, providerSessionData?.SessionId);
+                _logger.LogWarning(ex, "CoreFares archive write failed. Name={Name} SessionId={SessionId}", name, LogSessionId());
             }
+        }
+
+        /// <summary>
+        /// Search and booking calls log to <c>CoreFares/{today}/{SessionId}</c>. Release PNR and ticketing are handed the
+        /// booking's stored folder (BCOMFlightItinerary.SupplierLogFolderPath, e.g. "CoreFares/14-Dec-2026/{sessionId}") as
+        /// the SessionId, so a value containing '/' is used as it is: those logs then sit with the booking's, under its date.
+        /// </summary>
+        internal string LogFolderPath(DateTime now)
+        {
+            var sessionId = (providerSessionData?.SessionId ?? string.Empty).Trim().Trim('/');
+            return sessionId.Contains('/') ? sessionId : $"{BookingSource.CoreFares}/{now:dd-MMM-yyyy}/{sessionId}";
+        }
+
+        /// <summary>The bare session id (the last part when a log folder was handed over), for our own log lines.</summary>
+        internal string LogSessionId()
+        {
+            var sessionId = (providerSessionData?.SessionId ?? string.Empty).Trim().Trim('/');
+            return sessionId[(sessionId.LastIndexOf('/') + 1)..];
         }
 
         #endregion
@@ -527,16 +610,12 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         public Task<ApiResponseHandler> GetBaggageFare(SearchResult result, string[] rph, List<string> paxBaggages, string stateCode, string taxRegNo, Dictionary<string, decimal> paxBagFares)
             => NotAvailable("baggage fare");
 
-        public Task<ApiResponseHandler> Ticket(FlightItinerary itineraryDB, Dictionary<string, string> ticketData, object importResponse) => NotAvailable("ticketing");
-
         public Task<List<object>> RetrieveItineraryObject(string pnr) => Task.FromResult(new List<object>());
 
         public Task<ApiResponseHandler> ImportURObject(string pnr) => NotAvailable("import");
 
         public Task<ApiResponseHandler> GetSeatAvailableSSR(SearchResult results, string sOrigin, string sDestination, SeatAvailabilityResp clsSeatAvailabilityResp, string sPaxNames)
             => NotAvailable("seat map");
-
-        public Task<ApiResponseHandler> CancelFlightItinerary(string pnr, string pnrType) => NotAvailable("cancel");
 
         public Task<ApiResponseHandler> RepriceDPCCPNR(FlightItinerary itinerary) => NotAvailable("PNR reprice");
 

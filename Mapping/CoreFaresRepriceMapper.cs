@@ -38,6 +38,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             repriced.UniqueNumber = cached.UniqueNumber;
             // A fare family (FareOffers tier) keeps its brand name; Validate does not resend brandedFare.
             repriced.FareType = cached.FareType ?? repriced.FareType;
+            KeepBrandOnSegments(repriced.Flights, cached.Flights);
             repriced.IsBrandedFare = cached.IsBrandedFare;
             var facts = CoreFaresValidationFacts.From(validated, repriced.JourneySellKey);
             // Extras offered → the pax page lists them (GetBaggageDetails reads them back from these facts).
@@ -49,6 +50,39 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             repriced.TransactionIdentifier = JsonSerializer.Serialize(facts, CoreFaresApiClient.JsonOptions);
             reason = string.Empty;
             return repriced;
+        }
+
+        /// <summary>
+        /// A fare family's brand name (<c>SegmentFareType</c>) and included features (<c>MarketingAgent</c>) stay on the
+        /// segment at the same group / segment position: Validate rebuilds the segments without them.
+        /// </summary>
+        private static void KeepBrandOnSegments(FlightInfo[][]? repriced, FlightInfo[][]? cached)
+        {
+            if (repriced == null || cached == null)
+            {
+                return;
+            }
+
+            for (int group = 0; group < Math.Min(repriced.Length, cached.Length); group++)
+            {
+                var cachedGroup = cached[group] ?? Array.Empty<FlightInfo>();
+                var repricedGroup = repriced[group] ?? Array.Empty<FlightInfo>();
+                for (int segment = 0; segment < Math.Min(repricedGroup.Length, cachedGroup.Length); segment++)
+                {
+                    KeepBrand(repricedGroup[segment], cachedGroup[segment]);
+                }
+            }
+        }
+
+        private static void KeepBrand(FlightInfo? repriced, FlightInfo? cached)
+        {
+            if (repriced == null || cached == null)
+            {
+                return;
+            }
+
+            repriced.SegmentFareType = string.IsNullOrWhiteSpace(cached.SegmentFareType) ? repriced.SegmentFareType : cached.SegmentFareType;
+            repriced.MarketingAgent = string.IsNullOrWhiteSpace(cached.MarketingAgent) ? repriced.MarketingAgent : cached.MarketingAgent;
         }
     }
 }

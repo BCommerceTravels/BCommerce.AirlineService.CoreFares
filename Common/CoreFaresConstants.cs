@@ -43,6 +43,15 @@ namespace BCommerce.AirlineService.CoreFares.Common
         /// <summary>Deadline of one GetBooking poll.</summary>
         internal static readonly TimeSpan GetBookingCallTimeout = SupplierCallTimeout;
 
+        /// <summary>Deadline of Cancel (release of a held booking). Never re-sent when it passes: GetBooking decides.</summary>
+        internal static readonly TimeSpan CancelCallTimeout = SupplierCallTimeout;
+
+        /// <summary>Deadline of TicketOrder. Never re-sent when it passes: GetBooking decides.</summary>
+        internal static readonly TimeSpan TicketOrderCallTimeout = SupplierCallTimeout;
+
+        /// <summary>GetBooking polls after TicketOrder before the ticketing is answered "in progress" (money kept, followed up).</summary>
+        internal const int TicketingMaxPolls = 6;
+
         /// <summary>CoreFares: poll GetBooking every 10-30 s while a booking is in progress, never more often than every 10 s.</summary>
         internal static readonly TimeSpan BookingPollInterval = TimeSpan.FromSeconds(10);
 
@@ -89,6 +98,8 @@ namespace BCommerce.AirlineService.CoreFares.Common
         internal const string PreBookPath = "Air/PreBook";
         internal const string ConfirmBookPath = "Air/ConfirmBook";
         internal const string GetBookingPath = "Air/GetBooking";
+        internal const string CancelPath = "Air/Cancel";
+        internal const string TicketOrderPath = "Air/TicketOrder";
 
         internal const string CorrelationHeader = "X-Correlation-ID";
 
@@ -118,22 +129,16 @@ namespace BCommerce.AirlineService.CoreFares.Common
 
         /// <summary>Supplier archive (MinIO) bucket shared by every airline supplier.</summary>
         internal const string LogBucket = "airlinelogs";
-        internal const string SearchCallName = "Search";
         internal const string SearchRequestLogName = "SearchRequest";
         internal const string SearchResponseLogName = "SearchResponse";
+        internal const string AuthRequestLogName = "AuthRequest";
         internal const string AuthResponseLogName = "AuthResponse";
-        internal const string RepriceCallName = "Reprice";
         internal const string ValidateRequestLogName = "ValidateRequest";
         internal const string ValidateResponseLogName = "ValidateResponse";
-        internal const string FareRulesCallName = "FareRules";
         internal const string FareRulesRequestLogName = "FareRulesRequest";
         internal const string FareRulesResponseLogName = "FareRulesResponse";
-        internal const string FareOptionsCallName = "FareOptions";
         internal const string BrandedFareRequestLogName = "BrandedFareRequest";
         internal const string BrandedFareResponseLogName = "BrandedFareResponse";
-        internal const string BookingCallName = "Booking";
-        internal const string BaggageCallName = "Baggage";
-        internal const string BookSsrCallName = "BookSSR";
         internal const string BookRequestLogName = "BookRequest";
         internal const string BookResponseLogName = "BookResponse";
         internal const string PreBookRequestLogName = "PreBookRequest";
@@ -142,5 +147,9 @@ namespace BCommerce.AirlineService.CoreFares.Common
         internal const string ConfirmBookResponseLogName = "ConfirmBookResponse";
         internal const string GetBookingRequestLogName = "GetBookingRequest";
         internal const string GetBookingResponseLogName = "GetBookingResponse";
+        internal const string CancelRequestLogName = "CancelRequest";
+        internal const string CancelResponseLogName = "CancelResponse";
+        internal const string TicketOrderRequestLogName = "TicketOrderRequest";
+        internal const string TicketOrderResponseLogName = "TicketOrderResponse";
     }
 }

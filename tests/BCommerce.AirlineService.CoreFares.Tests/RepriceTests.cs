@@ -98,6 +98,21 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
+        public async Task Multi_city_reprice_keeps_one_group_per_requested_leg()
+        {
+            var cached = Cached();
+            cached.Request = TestData.MultiCity(("DEL", "BOM"), ("BOM", "BLR"), ("BLR", "DEL"));
+            string Segment(string from, string to, bool isReturn) => "{\"origin\":\"" + from + "\",\"destination\":\"" + to + "\",\"isReturn\":" + (isReturn ? "true" : "false") +
+                ",\"departureDateTime\":\"2026-04-15T19:00:00\",\"arrivalDateTime\":\"2026-04-15T21:55:00\",\"journeyDuration\":\"175\",\"flightNumber\":\"AI101\",\"marketingAirline\":\"AI\",\"cabinClass\":\"Y\"}";
+            string segments = "[" + Segment("DEL", "BOM", false) + "," + Segment("BOM", "BLR", true) + "," + Segment("BLR", "DEL", true) + "]";
+            _handler.Enqueue(HttpStatusCode.OK, LoginOk).Enqueue(HttpStatusCode.OK, System.Text.RegularExpressions.Regex.Replace(ValidateBody(), "\"airFlightSegments\":\\[.*?\\]", "\"airFlightSegments\":" + segments));
+
+            var repriced = Assert.IsType<SearchResult>(Assert.IsType<ApiOkResponse>(await Provider().RePrice(cached)).Result);
+
+            Assert.Equal(new[] { "DEL-BOM", "BOM-BLR", "BLR-DEL" }, repriced.Flights.Select(g => g[0].Origin.AirportCode + "-" + g[^1].Destination.AirportCode));
+        }
+
+        [Fact]
         public async Task Confirmed_fare_is_returned_raw_with_the_cached_identity_kept()
         {
             _handler.Enqueue(HttpStatusCode.OK, LoginOk).Enqueue(HttpStatusCode.OK, ValidateBody());

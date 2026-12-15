@@ -184,6 +184,25 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
+        public void Rule_text_with_an_empty_city_pair_is_shown_on_the_whole_journey_route()
+        {
+            // Staging multi-city 2026-12-15: one text entry with cityPair "".
+            var rules = MapOrFail(Answer("[" + Text("", "Non refundable") + "]", "[]"));
+
+            var rule = Assert.Single(rules);
+            Assert.Equal(("DXB", "LHR"), (rule.Origin, rule.Destination));
+            Assert.Contains("Non refundable", rule.FareRuleDetail);
+        }
+
+        [Fact]
+        public void Multi_city_rules_per_segment_keep_one_rule_per_city_pair()
+        {
+            var rules = MapOrFail(Answer("[" + Text("DXB-RUH", "a") + "," + Text("RUH-DEL", "b") + "," + Text("BOM-JED", "c") + "," + Text("JED-DXB", "d") + "]", "[]"));
+
+            Assert.Equal(new[] { "DXB-RUH", "RUH-DEL", "BOM-JED", "JED-DXB" }, rules.Select(r => r.Origin + "-" + r.Destination));
+        }
+
+        [Fact]
         public void Only_mini_rules_give_one_rule_for_the_whole_journey()
         {
             var body = "{\"statusCode\":200,\"result\":{\"flightOptionId\":" + OptionId + ",\"miniRules\":" + MiniRulesJson + ",\"fareRules\":[]}}";

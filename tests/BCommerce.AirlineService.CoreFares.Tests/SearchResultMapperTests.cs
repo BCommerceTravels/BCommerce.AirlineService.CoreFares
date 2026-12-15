@@ -183,6 +183,54 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
+        public void MultiCity_legs_ignore_isReturn_which_CoreFares_does_not_use_as_a_leg_marker()
+        {
+            // Staging 2026-12-15: legs 2+ came back isReturn=true (or every segment false).
+            var option = DelBlrOption(Seg("DXB", "BOM"), Seg("BOM", "DEL", isReturn: true), Seg("DEL", "DXB", isReturn: true));
+
+            var result = Map(MultiCity(("DXB", "BOM"), ("BOM", "DEL"), ("DEL", "DXB")), option).Results.Single();
+
+            Assert.Equal(new[] { "DXB-BOM", "BOM-DEL", "DEL-DXB" }, result.Flights.Select(g => g[0].Origin.AirportCode + "-" + g[^1].Destination.AirportCode));
+        }
+
+        [Fact]
+        public void MultiCity_leg_ends_at_another_airport_of_the_requested_city()
+        {
+            // Searched BOM; CoreFares landed leg 1 at NMI (Navi Mumbai) and flew leg 2 from there.
+            Airport Cities(string? code) => new() { AirportCode = code, CityCode = code == "NMI" ? "BOM" : code };
+            var option = DelBlrOption(Seg("DXB", "NMI"), Seg("NMI", "DEL", isReturn: true), Seg("DEL", "DXB", isReturn: true));
+
+            var outcome = CoreFaresSearchResultMapper.Map(new[] { option },
+                new CoreFaresMappingContext(MultiCity(("DXB", "BOM"), ("BOM", "DEL"), ("DEL", "DXB")), "corr-1", "BHD", "USD", Cities));
+
+            Assert.Equal(new[] { 1, 1, 1 }, outcome.Results.Single().Flights.Select(g => g.Length));
+        }
+
+        [Fact]
+        public void MultiCity_leg_searched_by_city_code_ends_at_one_of_its_airports()
+        {
+            Airport Cities(string? code) => new() { AirportCode = code, CityCode = code is "LHR" or "LGW" ? "LON" : code };
+            var option = DelBlrOption(Seg("DXB", "LHR", "EK1", "EK"), Seg("LGW", "JFK", "VS3", "VS"));
+
+            var outcome = CoreFaresSearchResultMapper.Map(new[] { option },
+                new CoreFaresMappingContext(MultiCity(("DXB", "LON"), ("LON", "NYC")), "corr-1", "BHD", "USD", Cities));
+
+            Assert.Empty(outcome.Skipped);
+            Assert.Equal(new[] { "EK", "VS" }, outcome.Results.Single().Flights.Select(g => g[0].Airline));
+        }
+
+        [Fact]
+        public void MultiCity_option_whose_legs_cannot_be_matched_is_left_out_never_shown_with_wrong_legs()
+        {
+            var option = DelBlrOption(Seg("DXB", "BAH"), Seg("BAH", "DEL"), Seg("DEL", "DXB"));
+
+            var outcome = Map(MultiCity(("DXB", "BOM"), ("BOM", "DEL"), ("DEL", "DXB")), option);
+
+            Assert.Empty(outcome.Results);
+            Assert.Contains("multi-city legs", Assert.Single(outcome.Skipped));
+        }
+
+        [Fact]
         public void Direct_only_search_drops_options_with_a_connection()
         {
             var request = OneWay();

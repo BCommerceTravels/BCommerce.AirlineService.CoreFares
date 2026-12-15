@@ -140,59 +140,17 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal(expected, (await Book()).PNR);
         }
 
-        // ---- PreBook + ConfirmBook ----
+        // ---- pre-book fares: PreBook only from BookSSR ----
 
         [Fact]
-        public async Task PreBook_then_ConfirmBook_with_the_token()
+        public async Task A_pre_book_fare_without_BookSSRs_token_is_refused_and_nothing_is_sent()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody()).Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
-
             var response = await Book(Facts(isPreBook: true));
 
-            Assert.Equal(BookingResponseStatus.Successful, response.Status);
-            Assert.Single(SupplierCalls("/Air/PreBook"));
+            Assert.Equal((BookingResponseStatus.Failed, CoreFaresBookingService.NoPreBookTokenMessage), (response.Status, response.Error));
+            Assert.Empty(SupplierCalls("/Air/PreBook")); // the booking never pre-books itself
+            Assert.Empty(SupplierCalls("/Air/ConfirmBook"));
             Assert.Empty(SupplierCalls("/Air/Book"));
-            var confirm = Assert.Single(SupplierCalls("/Air/ConfirmBook"));
-            Assert.Equal("{\"confirmToken\":\"tok-1\"}", confirm.Body);
-        }
-
-        [Theory]
-        [InlineData(3050.63, true)]
-        [InlineData(3100.63, false)]
-        public async Task A_PreBook_price_change_stops_before_ConfirmBook(double updatedTotal, bool flagged)
-        {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(updatedTotal: (decimal)updatedTotal, isPriceChange: flagged));
-
-            var response = await Book(Facts(isPreBook: true));
-
-            Assert.Equal(BookingResponseStatus.PriceChanged, response.Status);
-            Assert.Contains("Nothing was booked", response.Error);
-            Assert.Contains("3050.63", response.SSRMessage); // amounts for the log; the API replaces the client text
-            Assert.Empty(SupplierCalls("/Air/ConfirmBook"));
-        }
-
-        [Fact]
-        public async Task A_PreBook_total_within_a_cent_is_not_a_price_change()
-        {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(updatedTotal: 3050.635m)).Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
-
-            Assert.Equal(BookingResponseStatus.Successful, (await Book(Facts(isPreBook: true))).Status);
-        }
-
-        [Theory]
-        [InlineData(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"confirmToken\":null}}")]
-        [InlineData(HttpStatusCode.OK, "not json")]
-        [InlineData(HttpStatusCode.BadRequest, "{\"message\":\"bad\"}")]
-        [InlineData(HttpStatusCode.InternalServerError, "oops")]
-        public async Task A_PreBook_without_a_token_books_nothing_and_never_confirms(HttpStatusCode status, string body)
-        {
-            LoggedIn().Enqueue(status, body);
-
-            var response = await Book(Facts(isPreBook: true));
-
-            Assert.Equal(BookingResponseStatus.Failed, response.Status);
-            Assert.Equal(CoreFaresBookingService.NoConfirmTokenMessage, response.Error);
-            Assert.Empty(SupplierCalls("/Air/ConfirmBook"));
         }
 
         // ---- one GetBooking after the booking (design doc §7h) ----

@@ -323,10 +323,14 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Empty(Calls("/Air/ConfirmBook"));
         }
 
-        [Fact]
-        public async Task BookSSR_without_a_confirm_token_keeps_nothing()
+        [Theory]
+        [InlineData(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"confirmToken\":null}}")]
+        [InlineData(HttpStatusCode.OK, "not json")]
+        [InlineData(HttpStatusCode.BadRequest, "{\"message\":\"bad\"}")]
+        [InlineData(HttpStatusCode.InternalServerError, "oops")]
+        public async Task BookSSR_without_a_confirm_token_keeps_nothing(HttpStatusCode status, string body)
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(token: null));
+            LoggedIn().Enqueue(status, body);
 
             var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(), Fare(Facts())));
 
@@ -426,15 +430,28 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public async Task Without_a_waiting_token_the_booking_pre_books_itself()
+        public async Task Without_BookSSRs_token_the_booking_is_refused_and_never_pre_books_itself()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody()).Enqueue(HttpStatusCode.OK, BookedBody);
-
             var answer = Assert.IsType<ApiOkResponse>(await Provider().Booking(Itinerary(Pax(Bag20)), Facts(), new SessionData()));
 
-            Assert.Equal(BookingResponseStatus.Successful, Assert.IsType<BookingResponse>(answer.Result).Status);
+            var response = Assert.IsType<BookingResponse>(answer.Result);
+            Assert.Equal((BookingResponseStatus.Failed, CoreFaresBookingService.NoPreBookTokenMessage), (response.Status, response.Error));
+            Assert.Empty(_handler.Requests); // no PreBook, no ConfirmBook, not even a login
+        }
+
+        [Fact]
+        public async Task A_spent_token_cannot_book_twice()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(token: "tok-ssr")) // each provider signs in for itself
+                .Enqueue(HttpStatusCode.OK, ConfiguredProvider.LoginOk).Enqueue(HttpStatusCode.OK, BookedBody);
+            await Provider().BookSSR(Itinerary(Pax(Bag20)), Fare(Facts()));
+            await Provider().Booking(Itinerary(Pax(Bag20)), Facts(), new SessionData());
+
+            var second = Assert.IsType<BookingResponse>(Assert.IsType<ApiOkResponse>(await Provider().Booking(Itinerary(Pax(Bag20)), Facts(), new SessionData())).Result);
+
+            Assert.Equal(CoreFaresBookingService.NoPreBookTokenMessage, second.Error);
+            Assert.Single(Calls("/Air/ConfirmBook"));
             Assert.Single(Calls("/Air/PreBook"));
-            Assert.Equal("tok-1", JsonDocument.Parse(Assert.Single(Calls("/Air/ConfirmBook")).Body!).RootElement.GetProperty("confirmToken").GetString());
         }
 
         // ---- Fingerprint ----

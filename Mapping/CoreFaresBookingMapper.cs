@@ -87,19 +87,6 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             FlightItinerary = itinerary
         };
 
-        /// <summary>
-        /// PreBook answered a new price and ConfirmBook was not sent. The Airline API replaces the text with its own
-        /// "nothing was booked" message and logs <paramref name="supplierAmounts"/> (supplier currency: never shown).
-        /// </summary>
-        public static BookingResponse PriceChanged(FlightItinerary? itinerary, string supplierAmounts) => new()
-        {
-            Status = BookingResponseStatus.PriceChanged,
-            Error = "The fare changed at CoreFares before the booking was confirmed. Nothing was booked.",
-            SSRMessage = supplierAmounts,
-            ProdType = ProductType.Flight,
-            FlightItinerary = itinerary
-        };
-
         /// <summary>The booking's PNR: CoreFares' pnr, else the first airline PNR, else the CoreFares reference; null when none is sent.</summary>
         internal static string? PnrOf(CoreFaresBooking booking) =>
             FirstNonEmpty(booking.Flight?.Pnr, booking.Flight?.Segments.Select(segment => segment.AirlinePnr).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)),

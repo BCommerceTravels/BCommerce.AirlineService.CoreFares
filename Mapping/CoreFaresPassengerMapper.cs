@@ -178,7 +178,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>
-        /// TicketOrder's passport entry for one traveller CoreFares still needs a passport for (design doc §7g), or <c>null</c>
+        /// TicketOrder's passport entry for one traveller (sent for every traveller, design doc §7g), or <c>null</c>
         /// with <paramref name="problem"/> naming what is missing (no PII in the text).
         /// </summary>
         internal static CoreFaresPassportDetail? PassportAtTicketing(FlightPassenger passenger, long paxId, int position, out string problem)

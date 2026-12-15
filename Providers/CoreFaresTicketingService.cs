@@ -13,14 +13,18 @@ namespace BCommerce.AirlineService.CoreFares.Providers
     internal sealed record CoreFaresTicketingContext(CoreFaresAccount Account, long BookingId, FlightItinerary Itinerary, string SessionId);
 
     /// <summary>
-    /// Ticketing of a held CoreFares booking (design doc §7g): GetBooking, then TicketOrder ONCE for a non-LCC Booked hold, then
-    /// GetBooking until Ticketed. Answers (read by the Airline API's attempt journal, TicketAnswerKind.CompleteSupplierResponse):
+    /// Ticketing of a CoreFares booking (design doc §7g, §7h): GetBooking (the check before ordering); once Booked, TicketOrder at
+    /// most ONCE per booking (<see cref="ICoreFaresTicketOrderMarks"/>), then GetBooking ONCE. There are no polling loops: whatever
+    /// is still moving is answered "in progress" and the Airline API's follow-up job calls again later. Answers (read by the Airline
+    /// API's attempt journal and its follow-up job, TicketAnswerKind.CompleteSupplierResponse):
     /// <list type="bullet">
-    /// <item>an error answer ONLY when nothing was sent or CoreFares refused or reports the booking not ticketable — proof that no
-    /// ticket exists, so the API gives the money back;</item>
+    /// <item>an error answer ONLY when TicketOrder was not sent or CoreFares refused it or reports the booking not ticketable —
+    /// proof that no ticket exists, so the API gives the money back. UnConfirmed / Failed start with
+    /// <see cref="CoreFaresProvider.NotBookedTicketPrefix"/>, Cancelled with <see cref="CoreFaresProvider.CancelledTicketPrefix"/>;
+    /// a refusal <see cref="CoreFaresProvider.IsRetryableTicketRefusal"/> recognises may be tried again;</item>
     /// <item><see cref="TicketingResponseStatus.Successful"/> with one ticket number per passenger;</item>
-    /// <item><see cref="TicketingResponseStatus.InProgress"/> without tickets for every unproven outcome — the money is kept and
-    /// the attempt is followed up; a later retry reads the booking again and never resends TicketOrder.</item>
+    /// <item><see cref="TicketingResponseStatus.InProgress"/> without tickets for every unproven outcome — the money is kept and the
+    /// booking is followed up; a later call reads the booking again and never resends TicketOrder.</item>
     /// </list>
     /// No cancellation token: a client disconnect must not leave a half-done ticketing.
     /// </summary>
@@ -29,21 +33,25 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         internal const string NotReadMessage = "The booking could not be read from CoreFares, so nothing was ticketed. Please try again.";
         internal const string NotSignedInMessage = "Could not sign in to CoreFares, so nothing was ticketed. Please try again.";
         internal const string LccMessage = "This is a low-cost (LCC) booking, which CoreFares tickets itself at booking; it can't be ticketed here.";
-        internal const string InProgressMessage = "CoreFares is still issuing the tickets. The amount stays held; please check the booking again shortly.";
+        internal const string InProgressMessage = "CoreFares is still confirming this booking and its tickets. The amount stays held, and the booking is updated automatically; please check it again shortly.";
         internal const string TicketedMessage = "PNR Ticket Success";
+        internal const string NotMarkedMessage = "The ticket order could not be recorded, so it was not sent to CoreFares. Nothing was ticketed. Please try again.";
 
         private static readonly CoreFaresApiClient.CoreFaresOperation TicketOrderCall = new("ticket-order", CoreFaresConstants.TicketOrderPath,
             CoreFaresConstants.TicketOrderCallTimeout, CoreFaresConstants.TicketOrderRequestLogName, CoreFaresConstants.TicketOrderResponseLogName);
 
+        /// <summary>Refusals that prove nothing was ticketed but say nothing about the booking: a later call may succeed.</summary>
+        internal static readonly string[] RetryableRefusals = { NotReadMessage, NotSignedInMessage, NotMarkedMessage };
+
         private readonly CoreFaresApiClient _client;
         private readonly ILogger _logger;
-        private readonly Func<TimeSpan, Task> _delay;
+        private readonly ICoreFaresTicketOrderMarks _marks;
 
-        public CoreFaresTicketingService(CoreFaresApiClient client, ILogger logger, Func<TimeSpan, Task> delay)
+        public CoreFaresTicketingService(CoreFaresApiClient client, ILogger logger, ICoreFaresTicketOrderMarks marks)
         {
             _client = client;
             _logger = logger;
-            _delay = delay;
+            _marks = marks;
         }
 
         public async Task<ApiResponseHandler> TicketAsync(CoreFaresTicketingContext context)
@@ -51,8 +59,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             var current = await ReadBookingAsync(context).ConfigureAwait(false);
             if (current?.Flight == null)
             {
-                _logger.LogWarning("CoreFares ticketing: booking not readable; ticket order not sent. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
-                return Refused(NotReadMessage);
+                return await UnreadAsync(context).ConfigureAwait(false);
             }
 
             string status = current.Flight.Status?.Trim() ?? string.Empty;
@@ -61,23 +68,71 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 case CoreFaresBookingPhase.Ticketed:
                     _logger.LogInformation("CoreFares ticketing: booking already ticketed; ticket order not resent. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
                     return Ticketed(current, context);
-                case CoreFaresBookingPhase.InProgress:
-                    return await FollowAsync(current, context).ConfigureAwait(false);
                 case CoreFaresBookingPhase.Held:
-                    return await OrderAsync(current, context).ConfigureAwait(false);
+                    return await OrderOnceAsync(current, context).ConfigureAwait(false);
+                case CoreFaresBookingPhase.NotBooked:
+                    return NotBooked(current, context);
                 default:
-                    _logger.LogWarning("CoreFares ticketing refused: booking not ticketable. Status={Status} BookingId={BookingId} SessionId={SessionId}", status, context.BookingId, context.SessionId);
-                    return Refused($"CoreFares shows this booking as '{status}', so it can't be ticketed. Nothing was ticketed.");
+                    // Still being booked or ticketed, or a status CoreFares does not document: never refused unproven.
+                    _logger.LogInformation("CoreFares ticketing: booking still moving; answered in progress. Status={Status} BookingId={BookingId} SessionId={SessionId}",
+                        status, context.BookingId, context.SessionId);
+                    return InProgress(current);
             }
         }
 
-        /// <summary>A Booked hold: checks what CoreFares requires, then sends TicketOrder once and follows the booking.</summary>
-        private async Task<ApiResponseHandler> OrderAsync(CoreFaresBooking booking, CoreFaresTicketingContext context)
+        /// <summary>
+        /// The first read failed. Without a TicketOrder sent for this booking nothing can be ticketed (only TicketOrder tickets a
+        /// non-LCC hold), so the answer is "nothing was ticketed"; with one sent (or not known) it is "in progress".
+        /// </summary>
+        private async Task<ApiResponseHandler> UnreadAsync(CoreFaresTicketingContext context)
         {
+            if (await _marks.IsMarkedAsync(context.BookingId).ConfigureAwait(false) == false)
+            {
+                _logger.LogWarning("CoreFares ticketing: booking not readable; ticket order not sent. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
+                return Refused(NotReadMessage);
+            }
+
+            _logger.LogError("CoreFares ticketing: booking not readable after a ticket order; amount kept, follow up. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
+            return InProgress(null);
+        }
+
+        /// <summary>
+        /// CoreFares shows the booking as not booked: UnConfirmed / Failed (<see cref="CoreFaresProvider.NotBookedTicketPrefix"/>) or
+        /// Cancelled (<see cref="CoreFaresProvider.CancelledTicketPrefix"/>). No ticket was issued, before or after a TicketOrder of ours.
+        /// </summary>
+        private ApiResponseHandler NotBooked(CoreFaresBooking booking, CoreFaresTicketingContext context)
+        {
+            string status = booking.Flight?.Status?.Trim() ?? string.Empty;
+            string prefix = CoreFaresBookingStatus.IsCancelled(status)
+                ? CoreFaresProvider.CancelledTicketPrefix
+                : CoreFaresProvider.NotBookedTicketPrefix;
+            _logger.LogWarning("CoreFares ticketing refused: booking not booked. Status={Status} BookingId={BookingId} SessionId={SessionId}", status, context.BookingId, context.SessionId);
+            return Refused($"{prefix} (status {status}){CoreFaresBookingService.SupplierText(booking.ErrorMessage)}. Nothing was ticketed.");
+        }
+
+        /// <summary>
+        /// A Booked booking: when no TicketOrder was sent for it, checks what CoreFares requires, marks it, sends TicketOrder and reads
+        /// the booking once. When one was sent (or the mark cannot be read), answers in progress: TicketOrder is never sent twice.
+        /// </summary>
+        private async Task<ApiResponseHandler> OrderOnceAsync(CoreFaresBooking booking, CoreFaresTicketingContext context)
+        {
+            var marked = await _marks.IsMarkedAsync(context.BookingId).ConfigureAwait(false);
+            if (marked != false)
+            {
+                _logger.LogInformation("CoreFares ticketing: a ticket order was already sent (or may have been); answered in progress. Marked={Marked} BookingId={BookingId} SessionId={SessionId}",
+                    marked, context.BookingId, context.SessionId);
+                return InProgress(booking);
+            }
+
             var refusal = RefusalBeforeOrder(booking, context, out var request);
             if (refusal != null)
             {
                 return refusal;
+            }
+
+            if (!await _marks.MarkAsync(context.BookingId).ConfigureAwait(false))
+            {
+                return Refused(NotMarkedMessage);
             }
 
             var call = await _client.SendAuthorizedAsync(context.Account, TicketOrderCall, HttpMethod.Post,
@@ -85,18 +140,41 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             switch (call.Kind)
             {
                 case CoreFaresCallKind.NotSent:
+                    await _marks.ForgetAsync(context.BookingId).ConfigureAwait(false);
                     return Refused(NotSignedInMessage);
                 case CoreFaresCallKind.Refused:
                     _logger.LogWarning("CoreFares refused the ticket order. StatusCode={StatusCode} BookingId={BookingId} SessionId={SessionId}",
                         (int?)call.Status, context.BookingId, context.SessionId);
+                    await _marks.ForgetAsync(context.BookingId).ConfigureAwait(false);
                     return Refused($"CoreFares refused the ticketing{CoreFaresBookingService.SupplierText(CoreFaresBookingService.ReadErrorText(call.Body))}. Nothing was ticketed.");
                 case CoreFaresCallKind.Answered:
-                    return await FollowAsync(CoreFaresBookingService.ReadBooking(call.Body) ?? booking, context).ConfigureAwait(false);
+                    return await AfterOrderAsync(CoreFaresBookingService.ReadBooking(call.Body), context).ConfigureAwait(false);
                 default:
-                    // No proof either way: TicketOrder may have been received, so it is never resent; GetBooking decides.
-                    _logger.LogWarning("CoreFares ticket order not answered; following the booking. StatusCode={StatusCode} BookingId={BookingId} SessionId={SessionId}",
+                    // No proof either way: TicketOrder may have been received, so it is never resent (the mark stays); GetBooking decides.
+                    _logger.LogWarning("CoreFares ticket order not answered; reading the booking. StatusCode={StatusCode} BookingId={BookingId} SessionId={SessionId}",
                         (int?)call.Status, context.BookingId, context.SessionId);
-                    return await FollowAsync(booking, context).ConfigureAwait(false);
+                    return await AfterOrderAsync(null, context).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The one GetBooking after TicketOrder (TicketOrder's own answer when GetBooking gives none): Ticketed = tickets, not booked =
+        /// refused, anything else (still Booked, TicketInProcess, unreadable) = in progress, for the follow-up job.
+        /// </summary>
+        private async Task<ApiResponseHandler> AfterOrderAsync(CoreFaresBooking? orderAnswer, CoreFaresTicketingContext context)
+        {
+            var latest = await ReadBookingAsync(context).ConfigureAwait(false) is { Flight: not null } read ? read : orderAnswer;
+            string status = latest?.Flight?.Status?.Trim() ?? string.Empty;
+            switch (CoreFaresBookingStatus.PhaseOf(status))
+            {
+                case CoreFaresBookingPhase.Ticketed:
+                    return Ticketed(latest!, context);
+                case CoreFaresBookingPhase.NotBooked:
+                    return NotBooked(latest!, context);
+                default:
+                    _logger.LogWarning("CoreFares ticketing not finished after the ticket order; amount kept, follow up. Status={Status} BookingId={BookingId} SessionId={SessionId}",
+                        status, context.BookingId, context.SessionId);
+                    return InProgress(latest);
             }
         }
 
@@ -166,33 +244,6 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             return passports;
         }
 
-        /// <summary>Reads the booking until Ticketed (tickets), a final not-ticketed status (refused) or the polls run out (in progress).</summary>
-        private async Task<ApiResponseHandler> FollowAsync(CoreFaresBooking latest, CoreFaresTicketingContext context)
-        {
-            for (int poll = 0; ; poll++)
-            {
-                string status = latest.Flight?.Status?.Trim() ?? string.Empty;
-                switch (CoreFaresBookingStatus.PhaseOf(status))
-                {
-                    case CoreFaresBookingPhase.Ticketed:
-                        return Ticketed(latest, context);
-                    case CoreFaresBookingPhase.NotBooked:
-                        _logger.LogWarning("CoreFares did not ticket the booking. Status={Status} BookingId={BookingId} SessionId={SessionId}", status, context.BookingId, context.SessionId);
-                        return Refused($"CoreFares did not issue the tickets (status {status}){CoreFaresBookingService.SupplierText(latest.ErrorMessage)}. Nothing was ticketed.");
-                }
-
-                if (poll >= CoreFaresConstants.TicketingMaxPolls)
-                {
-                    _logger.LogError("CoreFares ticketing not finished after polling; amount kept, follow up. Status={Status} BookingId={BookingId} SessionId={SessionId}",
-                        status, context.BookingId, context.SessionId);
-                    return InProgress(latest);
-                }
-
-                await _delay(CoreFaresConstants.BookingPollInterval).ConfigureAwait(false);
-                latest = await ReadBookingAsync(context).ConfigureAwait(false) is { Flight: not null } read ? read : latest;
-            }
-        }
-
         private ApiResponseHandler Ticketed(CoreFaresBooking booking, CoreFaresTicketingContext context)
         {
             var mapping = CoreFaresTicketMapper.Map(context.Itinerary, booking);
@@ -214,11 +265,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             });
         }
 
-        private static ApiResponseHandler InProgress(CoreFaresBooking booking) => new ApiOkResponse(new TicketingResponse
+        private static ApiResponseHandler InProgress(CoreFaresBooking? booking) => new ApiOkResponse(new TicketingResponse
         {
             Status = TicketingResponseStatus.InProgress,
             Message = InProgressMessage,
-            PNR = CoreFaresBookingMapper.PnrOf(booking)
+            PNR = booking == null ? null : CoreFaresBookingMapper.PnrOf(booking)
         });
 
         private static ApiResponseHandler Refused(string message) => new ApiErrorResponse(message);

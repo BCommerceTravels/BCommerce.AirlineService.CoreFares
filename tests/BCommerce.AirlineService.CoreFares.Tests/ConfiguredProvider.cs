@@ -11,15 +11,14 @@ namespace BCommerce.AirlineService.CoreFares.Tests
     {
         internal const string LoginOk = "{\"statusCode\":200,\"result\":{\"token\":\"jwt-1\"}}";
 
-        /// <param name="bookingDelay">Replaces the wait between GetBooking polls (default: none).</param>
         /// <param name="preBookStore">Where BookSSR's PreBook token waits (default: a new empty in-memory store).</param>
         /// <param name="documents">Where the supplier archive is written (default: nowhere).</param>
-        internal static CoreFaresProvider Over(HttpMessageHandler handler, Func<TimeSpan, Task>? bookingDelay = null, ICoreFaresPreBookStore? preBookStore = null,
-            IDocumentService? documents = null) =>
+        /// <param name="ticketOrderMarks">Where the "TicketOrder sent" marks live (default: a new empty in-memory store).</param>
+        internal static CoreFaresProvider Over(HttpMessageHandler handler, ICoreFaresPreBookStore? preBookStore = null,
+            IDocumentService? documents = null, ICoreFaresTicketOrderMarks? ticketOrderMarks = null) =>
             new(new FixedFactory(handler), new MemoryCache(new MemoryCacheOptions()), NullLogger<CoreFaresProvider>.Instance, documents ?? ProviderTests.NoOpDocumentService.Create(),
-                preBookStore ?? new FakePreBookStore())
+                preBookStore ?? new FakePreBookStore(), ticketOrderMarks ?? new FakeTicketOrderMarks())
             {
-                BookingDelay = bookingDelay ?? (_ => Task.CompletedTask),
                 providerSessionData = new ProviderSessionData
                 {
                     SessionId = "session-1",

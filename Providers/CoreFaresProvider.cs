@@ -34,31 +34,52 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         private readonly ILogger<CoreFaresProvider> _logger;
         private readonly IDocumentService _documentService;
         private readonly ICoreFaresPreBookStore _preBookStore;
+        private readonly ICoreFaresTicketOrderMarks _ticketOrderMarks;
 
-        /// <param name="cache">The Airline API's tenant-scoped Redis: BookSSR's PreBook token waits there for the booking.</param>
+        /// <param name="cache">The Airline API's tenant-scoped Redis: BookSSR's PreBook token waits there for the booking, and the
+        /// "TicketOrder sent" mark of each ticketed booking lives there.</param>
         public CoreFaresProvider(IHttpClientFactory httpClientFactory, IMemoryCache tokenCache, ILogger<CoreFaresProvider> logger, IDocumentService documentService,
             TenantRedisCacheHandler cache)
-            : this(httpClientFactory, tokenCache, logger, documentService, new CoreFaresRedisPreBookStore(cache, logger))
+            : this(httpClientFactory, tokenCache, logger, documentService, new CoreFaresRedisPreBookStore(cache, logger), new CoreFaresRedisTicketOrderMarks(cache, logger))
         {
         }
 
-        /// <summary>Tests: any <see cref="ICoreFaresPreBookStore"/> (the DI container only sees the public constructor).</summary>
+        /// <summary>Tests: any stores (the DI container only sees the public constructor).</summary>
         internal CoreFaresProvider(IHttpClientFactory httpClientFactory, IMemoryCache tokenCache, ILogger<CoreFaresProvider> logger, IDocumentService documentService,
-            ICoreFaresPreBookStore preBookStore)
+            ICoreFaresPreBookStore preBookStore, ICoreFaresTicketOrderMarks ticketOrderMarks)
         {
             _httpClientFactory = httpClientFactory;
             _tokenCache = tokenCache;
             _logger = logger;
             _documentService = documentService;
             _preBookStore = preBookStore;
+            _ticketOrderMarks = ticketOrderMarks;
         }
+
+        /// <summary>
+        /// How <see cref="Ticket"/>'s error answer starts when CoreFares shows the booking as UnConfirmed or Failed: no ticket exists.
+        /// The Airline API marks its booking Failed and gives the held amount back (design doc §7h).
+        /// </summary>
+        public const string NotBookedTicketPrefix = "CoreFares shows this booking as not booked";
+
+        /// <summary>
+        /// How <see cref="Ticket"/>'s error answer starts when CoreFares shows the booking as Cancelled: no ticket exists. The Airline
+        /// API marks its booking Cancelled and gives the held amount back.
+        /// </summary>
+        public const string CancelledTicketPrefix = "CoreFares shows this booking as cancelled";
+
+        /// <summary>
+        /// True for a <see cref="Ticket"/> refusal that proves nothing was ticketed but says nothing about the booking (it could not be
+        /// read, CoreFares could not be signed in to, the ticket order could not be recorded): the Airline API's follow-up job tries
+        /// again instead of giving the money back.
+        /// </summary>
+        public static bool IsRetryableTicketRefusal(string? error) =>
+            !string.IsNullOrWhiteSpace(error)
+            && CoreFaresTicketingService.RetryableRefusals.Any(message => error.StartsWith(message, StringComparison.Ordinal));
 
         public BookingSource ProviderType => BookingSource.CoreFares;
 
         public ProviderSessionData providerSessionData { get; set; } = new ProviderSessionData();
-
-        /// <summary>The wait between GetBooking polls (tests replace it; no cancellation token: a booking is never aborted).</summary>
-        internal Func<TimeSpan, Task> BookingDelay { get; init; } = Task.Delay;
 
         #region Search
 
@@ -299,11 +320,12 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return NotBooked(itinerary, PassengersChangedMessage);
             }
 
-            var service = new CoreFaresBookingService(CreateClient(), _logger, BookingDelay);
+            var service = new CoreFaresBookingService(CreateClient(), _logger);
             var outcome = await service.BookAsync(new CoreFaresBookingContext(account, key!, facts, passengers, sessionId, claim.ConfirmToken)).ConfigureAwait(false);
             return new ApiOkResponse(outcome.Verdict switch
             {
                 CoreFaresBookingVerdict.Held => CoreFaresBookingMapper.Held(itinerary, outcome.Booking!),
+                CoreFaresBookingVerdict.Pending => CoreFaresBookingMapper.Pending(itinerary, outcome.Booking!),
                 CoreFaresBookingVerdict.PriceChanged => CoreFaresBookingMapper.PriceChanged(itinerary, outcome.Message),
                 _ => CoreFaresBookingMapper.NotBooked(itinerary, outcome.Message)
             });
@@ -413,7 +435,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return new ApiErrorResponse(passengers == null ? problem : NotConfiguredMessage);
             }
 
-            var service = new CoreFaresBookingService(CreateClient(), _logger, BookingDelay);
+            var service = new CoreFaresBookingService(CreateClient(), _logger);
             var preBook = await service.PreBookAsync(new CoreFaresBookingContext(account, key!, facts, passengers, sessionId)).ConfigureAwait(false);
             return await KeepPreBookAsync(preBook, itinerary, key!, sessionId, passengers).ConfigureAwait(false);
         }
@@ -469,8 +491,32 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return new ApiErrorResponse(TicketNotConfiguredMessage);
             }
 
-            var service = new CoreFaresTicketingService(CreateClient(), _logger, BookingDelay);
+            var service = new CoreFaresTicketingService(CreateClient(), _logger, _ticketOrderMarks);
             return await service.TicketAsync(new CoreFaresTicketingContext(account, bookingId, itineraryDB, sessionId)).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// One GetBooking of a CoreFares booking (its bookingId = SupplierLocatorCode), read-only: the Airline API's follow-up of a
+        /// hold CoreFares was still confirming (design doc §7h). Never throws for a supplier answer; anything unreadable is
+        /// <see cref="CoreFaresBookingState.Unknown"/>.
+        /// </summary>
+        public async Task<CoreFaresBookingCheck> CheckBookingAsync(string? supplierBookingId)
+        {
+            string sessionId = LogSessionId();
+            var account = TryReadBookingId(supplierBookingId, out long bookingId) ? ResolveAccount() : null;
+            if (account == null)
+            {
+                _logger.LogWarning("CoreFares booking check not sent: no usable booking id or supplier configuration. BookingId={BookingId} SessionId={SessionId}",
+                    supplierBookingId, sessionId);
+                return CoreFaresBookingCheck.Unknown;
+            }
+
+            var operation = CoreFaresBookingService.GetBookingCall with { Path = $"{CoreFaresConstants.GetBookingPath}/{bookingId}" };
+            var call = await CreateClient().SendAuthorizedAsync(account, operation, HttpMethod.Get, null, Guid.NewGuid().ToString(), sessionId).ConfigureAwait(false);
+            var check = CoreFaresBookingCheck.Of(call.Kind == CoreFaresCallKind.Answered ? CoreFaresBookingService.ReadBooking(call.Body) : null);
+            _logger.LogInformation("CoreFares booking check. State={State} Status={Status} BookingId={BookingId} SessionId={SessionId}",
+                check.State, check.Status, bookingId, sessionId);
+            return check;
         }
 
         /// <summary>CoreFares' bookingId as we store it (SupplierLocatorCode / the release's pnrType): a positive whole number.</summary>

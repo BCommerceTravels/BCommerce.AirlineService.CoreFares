@@ -6,7 +6,7 @@ namespace BCommerce.AirlineService.CoreFares.Common
         /// <summary>A status CoreFares does not document: the outcome is unknown.</summary>
         Unrecognised,
 
-        /// <summary>BookingInProcess, Pending, TicketInProcess: poll GetBooking.</summary>
+        /// <summary>BookingInProcess, Pending, TicketInProcess: still moving; followed up later.</summary>
         InProgress,
 
         /// <summary>Booked: seats reserved, PNR created, not ticketed.</summary>

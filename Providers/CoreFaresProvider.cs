@@ -282,7 +282,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         internal const string NotConfiguredMessage = "CoreFares is not set up for this agency, so the booking was not sent. Nothing was booked.";
 
         /// <summary>
-        /// Holds a non-LCC CoreFares fare (FlightBook): Book, or PreBook + ConfirmBook, then GetBooking until a final status.
+        /// Holds a non-LCC CoreFares fare (FlightBook): Book, or ConfirmBook with BookSSR's PreBook token, then GetBooking once.
         /// <paramref name="TransactionIdentifier"/> holds the Validate facts reprice stored. A proven refusal is answered
         /// <see cref="BookingResponseStatus.Failed"/>; an unproven outcome THROWS so the booking-attempt journal records it as
         /// unknown and reconciles it (never Failed on a timeout). See the design doc §7c.
@@ -326,7 +326,6 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             {
                 CoreFaresBookingVerdict.Held => CoreFaresBookingMapper.Held(itinerary, outcome.Booking!),
                 CoreFaresBookingVerdict.Pending => CoreFaresBookingMapper.Pending(itinerary, outcome.Booking!),
-                CoreFaresBookingVerdict.PriceChanged => CoreFaresBookingMapper.PriceChanged(itinerary, outcome.Message),
                 _ => CoreFaresBookingMapper.NotBooked(itinerary, outcome.Message)
             });
         }
@@ -343,8 +342,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         /// <summary>
-        /// Claims BookSSR's PreBook token (one booking at most uses it). None stored (an older page, or an expired or lost entry)
-        /// → the booking makes its own PreBook. A token made for other passengers or extras is spent and the booking refused:
+        /// Claims BookSSR's PreBook token (one booking at most uses it). None stored (BookSSR not called, or an expired or lost
+        /// entry) → the booking is refused with nothing sent (PreBook only from BookSSR). A token made for other passengers or
+        /// extras is spent and the booking refused:
         /// ConfirmBook would book what PreBook was given.
         /// </summary>
         private async Task<PreBookClaim> ClaimPreBookAsync(CoreFaresJourneyKey key, string sessionId, List<CoreFaresBookPassenger> passengers)
@@ -352,7 +352,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             var record = await _preBookStore.ClaimAsync(PreBookKey(sessionId, key)).ConfigureAwait(false);
             if (record == null || string.IsNullOrWhiteSpace(record.ConfirmToken))
             {
-                _logger.LogInformation("CoreFares booking: no pre-book token waiting; pre-booking now. FlightOptionId={FlightOptionId} SessionId={SessionId}", key.FlightOptionId, sessionId);
+                _logger.LogWarning("CoreFares booking: no pre-book token from BookSSR waiting. FlightOptionId={FlightOptionId} SessionId={SessionId}", key.FlightOptionId, sessionId);
                 return PreBookClaim.None;
             }
 

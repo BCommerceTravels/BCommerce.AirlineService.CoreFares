@@ -26,7 +26,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// <summary>Proven that nothing was booked.</summary>
         Refused,
 
-        /// <summary>PreBook answered a new price; ConfirmBook was not sent, so nothing was booked.</summary>
+        /// <summary>BookSSR's PreBook answered a new price: no token is kept, so nothing can be booked.</summary>
         PriceChanged,
 
         /// <summary>
@@ -49,13 +49,15 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
     /// <summary>
     /// A CoreFares hold: <c>Book</c>; or, when Validate said <c>isPreBook</c>, <c>ConfirmBook</c> with the token BookSSR's
-    /// PreBook left, else <c>PreBook</c> + <c>ConfirmBook</c>; then <c>GetBooking</c> ONCE (design doc §7h). Book
+    /// PreBook left (none: refused, nothing sent); then <c>GetBooking</c> ONCE (design doc §7h). PreBook itself is sent only
+    /// by BookSSR (<see cref="PreBookAsync"/>). Book
     /// and ConfirmBook are never re-sent (CoreFares: a resend can duplicate the booking). No cancellation token: a client
     /// disconnect must not abort a booking.
     /// </summary>
     internal sealed class CoreFaresBookingService
     {
         internal const string NotSignedInMessage = "Could not sign in to CoreFares, so the booking was not sent. Nothing was booked. Please try again.";
+        internal const string NoPreBookTokenMessage = "CoreFares has not confirmed this fare for these passengers (the confirmation from the passenger page is missing or expired). Nothing was booked. Please continue from the passenger page again.";
         internal const string NoConfirmTokenMessage = "CoreFares did not confirm this fare for booking. Nothing was booked. Please search again.";
         private const int MaxSupplierTextLength = 200;
 
@@ -82,7 +84,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         public async Task<CoreFaresBookingOutcome> BookAsync(CoreFaresBookingContext context)
         {
-            var (commitCall, body, stop) = await CommitRequestAsync(context).ConfigureAwait(false);
+            var (commitCall, body, stop) = CommitRequest(context);
             if (stop != null)
             {
                 return stop;
@@ -100,10 +102,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         /// <summary>
-        /// The call that commits the booking and its body: ConfirmBook with the claimed token; Book; or ConfirmBook after a
-        /// PreBook made here. <c>Stop</c> is set when that PreBook says ConfirmBook must not follow.
+        /// The call that commits the booking and its body: ConfirmBook with the token BookSSR's PreBook left, or Book for a fare
+        /// without pre-book. PreBook is sent ONLY by BookSSR (owner 2026-12-15), never here: a pre-book fare without a token is
+        /// stopped with nothing sent.
         /// </summary>
-        private async Task<(CoreFaresApiClient.CoreFaresOperation Call, string Body, CoreFaresBookingOutcome? Stop)> CommitRequestAsync(CoreFaresBookingContext context)
+        private (CoreFaresApiClient.CoreFaresOperation Call, string Body, CoreFaresBookingOutcome? Stop) CommitRequest(CoreFaresBookingContext context)
         {
             if (!string.IsNullOrWhiteSpace(context.ConfirmToken))
             {
@@ -115,10 +118,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return (BookCall, BookBody(context), null);
             }
 
-            var preBook = await PreBookAsync(context).ConfigureAwait(false);
-            return preBook.Stop != null
-                ? (PreBookCall, string.Empty, preBook.Stop)
-                : (ConfirmBookCall, ConfirmBody(preBook.ConfirmToken!), null);
+            _logger.LogWarning("CoreFares booking refused: pre-book fare without BookSSR's confirm token; nothing sent. FlightOptionId={FlightOptionId} SessionId={SessionId}",
+                context.Key.FlightOptionId, context.SessionId);
+            return (ConfirmBookCall, string.Empty, Refused(NoPreBookTokenMessage));
         }
 
         private static string BookBody(CoreFaresBookingContext context) => JsonSerializer.Serialize(new CoreFaresBookRequest
@@ -134,7 +136,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         /// <summary>
         /// PreBook (Book's body, extras included): the confirm token, or the reason to stop (refused, no token, new price).
-        /// Nothing is confirmed by it. Used by the booking and, on its own, by BookSSR.
+        /// Nothing is confirmed by it. Sent only by BookSSR; the booking then sends ConfirmBook with the kept token.
         /// </summary>
         public async Task<CoreFaresPreBookOutcome> PreBookAsync(CoreFaresBookingContext context)
         {

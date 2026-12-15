@@ -162,7 +162,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                     {
                         segment.DefaultBaggage = CoreFaresSearchResultMapper.Trimmed(allowance.BaggageInfo);
                         segment.BaggageWeight = segment.DefaultBaggage;
-                        segment.CarryOnBaggage = CoreFaresSearchResultMapper.Trimmed(allowance.CabinBaggageInfo);
+                        segment.CarryOnBaggage = CoreFaresSearchResultMapper.CabinBaggage(allowance);
                     }
                 }
             }

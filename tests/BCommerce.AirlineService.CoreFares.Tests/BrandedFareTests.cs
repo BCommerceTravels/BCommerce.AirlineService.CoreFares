@@ -171,6 +171,21 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal(("R", "15 KGs", "7 KGs"), (unnamed.Flights[0][0].BookingClass, unnamed.Flights[0][0].DefaultBaggage, unnamed.Flights[0][0].CarryOnBaggage));
         }
 
+        [Theory]
+        [InlineData("\"cabinBaggageInfo\":\"1PC\"", "1PC")]
+        [InlineData("\"cabinBaggageInfo\":\"\"", "As Per Airline Policy")]
+        [InlineData("\"cabinBaggageInfo\":null", "As Per Airline Policy")]
+        public async Task A_familys_cabin_baggage_is_its_own_or_the_airline_policy(string cabinBaggage, string expected)
+        {
+            var family = Family(301301, "ECO FLEX", 3000m, bookingClass: "T",
+                baggage: "{\"paxType\":\"ADT\",\"origin\":\"DEL\",\"destination\":\"BLR\",\"cityPair\":\"\",\"baggageInfo\":\"30KG\"," + cabinBaggage + "}");
+            _handler.Enqueue(HttpStatusCode.OK, ConfiguredProvider.LoginOk).Enqueue(HttpStatusCode.OK, BrandedAnswer(families: new[] { Family(298298, "Publish", 2566.86m), family }));
+
+            var tier = Tiers(await ConfiguredProvider.Over(_handler).GetFareOptions(Searched())).Single(t => t.Flights[0][0].SegmentFareType == "ECO FLEX");
+
+            Assert.Equal(("30KG", expected), (tier.Flights[0][0].DefaultBaggage, tier.Flights[0][0].CarryOnBaggage));
+        }
+
         // ---- brand name and features on the segments (what the web shows) ----
 
         private static SearchResult OnlyTier(string family) =>

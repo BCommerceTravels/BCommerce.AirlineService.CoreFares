@@ -122,7 +122,13 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 return null;
             }
 
-            var groups = SplitIntoGroups(segments, context.Request);
+            var groups = SplitIntoGroups(segments, context.Request, context.ResolveAirport);
+            if (groups == null)
+            {
+                reason = "its segments could not be matched to the requested multi-city legs";
+                return null;
+            }
+
             var positions = SegmentPositions(segments);
             var flights = new FlightInfo[groups.Count][];
             for (int g = 0; g < groups.Count; g++)
@@ -213,21 +219,26 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>
-        /// Flight groups (the outer dimension of <c>SearchResult.Flights</c>). Multi-city: one group per requested
-        /// OD, closed when a segment lands at that OD's destination. Otherwise outbound (isReturn=false) and return.
+        /// Flight groups (the outer dimension of <c>SearchResult.Flights</c>). Multi-city: one group per requested OD,
+        /// closed when a segment lands at that OD's destination (same airport or same city); <c>isReturn</c> is not used,
+        /// as CoreFares does not mark multi-city legs with it (design doc §6a). Null when the legs cannot be matched.
+        /// Otherwise outbound (isReturn=false) and return.
         /// </summary>
-        internal static List<List<CoreFaresSegment>> SplitIntoGroups(List<CoreFaresSegment> segments, SearchRequest request)
+        internal static List<List<CoreFaresSegment>>? SplitIntoGroups(List<CoreFaresSegment> segments, SearchRequest request, Func<string?, Airport> resolveAirport)
         {
             var ods = request.Segments?.Where(s => s != null).ToArray() ?? Array.Empty<FlightSegment>();
             bool multiCity = ods.Length > 1
                 && CoreFaresSearchRequestMapper.ResolveTravelType(request.Type, ods) == CoreFaresConstants.TravelTypeMultiCity;
+            if (!multiCity)
+            {
+                return segments.GroupBy(s => s.IsReturn).OrderBy(g => g.Key).Select(g => g.ToList()).ToList();
+            }
 
-            return multiCity
-                ? SplitByRequestedDestinations(segments, ods)
-                : segments.GroupBy(s => s.IsReturn).OrderBy(g => g.Key).Select(g => g.ToList()).ToList();
+            var groups = SplitByRequestedDestinations(segments, ods, resolveAirport);
+            return groups.Count == ods.Length ? groups : null;
         }
 
-        private static List<List<CoreFaresSegment>> SplitByRequestedDestinations(List<CoreFaresSegment> segments, FlightSegment[] ods)
+        private static List<List<CoreFaresSegment>> SplitByRequestedDestinations(List<CoreFaresSegment> segments, FlightSegment[] ods, Func<string?, Airport> resolveAirport)
         {
             var groups = new List<List<CoreFaresSegment>>();
             int next = 0;
@@ -238,7 +249,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 {
                     var segment = segments[next++];
                     current.Add(segment);
-                    if (SameCode(segment.Destination, od?.Destination))
+                    if (SamePlace(segment.Destination, od?.Destination, resolveAirport))
                     {
                         break;
                     }
@@ -360,7 +371,32 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
         private static string Code(string? code) => (code ?? string.Empty).Trim().ToUpperInvariant();
 
+        /// <summary>
+        /// The airport a segment lands at is the requested place: the same code, or the same city (BOM searched, NMI landed;
+        /// a city code such as LON searched, LHR landed). Unknown airports resolve to their own code.
+        /// </summary>
+        private static bool SamePlace(string? landed, string? requested, Func<string?, Airport> resolveAirport)
+        {
+            string landedCode = Code(landed);
+            string requestedCode = Code(requested);
+            if (landedCode.Length == 0 || requestedCode.Length == 0)
+            {
+                return false;
+            }
+
+            if (landedCode == requestedCode)
+            {
+                return true;
+            }
+
+            string landedCity = CityOf(landedCode, resolveAirport);
+            return landedCity == requestedCode || landedCity == CityOf(requestedCode, resolveAirport);
+        }
+
         private static bool SameCode(string? left, string? right) =>
             string.Equals(Code(left), Code(right), StringComparison.Ordinal);
+
+        private static string CityOf(string code, Func<string?, Airport> resolveAirport) =>
+            Code(resolveAirport(code)?.CityCode) is { Length: > 0 } city ? city : code;
     }
 }

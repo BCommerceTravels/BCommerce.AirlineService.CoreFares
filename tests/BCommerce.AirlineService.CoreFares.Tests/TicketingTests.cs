@@ -373,6 +373,28 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
+        public async Task Conjunction_tickets_keep_every_number_the_first_as_ticket_the_rest_as_conjunction()
+        {
+            // A long multi-city journey can be issued on more than one ticket per passenger.
+            LoggedIn().Enqueue(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"flightPassengerList\":[{\"bookingId\":" + BookingId +
+                ",\"referenceNumber\":\"CFR022652783\",\"paxId\":201088,\"firstName\":\"Arun\",\"lastName\":\"Kumar\",\"paxType\":\"ADT\"," +
+                "\"tickets\":[{\"ticketNumber\":\"0982400000001\"},{\"ticketNumber\":\"0982400000002\"},{\"ticketNumber\":\"0982400000002\"}]}]," +
+                "\"clientflightDetails\":[{\"status\":\"Ticketed\",\"pnr\":\"CTO93T\",\"totalFare\":3120.40,\"isLCC\":false,\"isPriceChange\":false}]}}");
+
+            var ticket = Assert.Single(Answer(await Ticket()).Tickets);
+
+            Assert.Equal(("0982400000001", "0982400000002"), (ticket.TicketNumber, ticket.ConjunctionNumber));
+        }
+
+        [Fact]
+        public async Task A_single_ticket_has_an_empty_conjunction_number()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
+
+            Assert.Equal(string.Empty, Assert.Single(Answer(await Ticket()).Tickets).ConjunctionNumber);
+        }
+
+        [Fact]
         public async Task A_refused_order_removes_the_mark_so_the_booking_can_be_ticketed_again()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.BadRequest, "{\"message\":\"Insufficient balance\"}");

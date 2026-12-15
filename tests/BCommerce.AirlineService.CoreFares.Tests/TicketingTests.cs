@@ -8,7 +8,7 @@ using Xunit;
 
 namespace BCommerce.AirlineService.CoreFares.Tests
 {
-    /// <summary>Ticketing = CoreFares TicketOrder (design doc §7g).</summary>
+    /// <summary>Ticketing = CoreFares TicketOrder, one GetBooking after it (design doc §7g, §7h).</summary>
     public class TicketingTests
     {
         private const long BookingId = 48560;
@@ -16,7 +16,6 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         private const string TicketOrderPath = "/Air/TicketOrder";
 
         private readonly FakeHttpHandler _handler = new();
-        private int _waits;
 
         /// <summary>One CoreFares passenger in a booking answer.</summary>
         private sealed record Pax(string First, string Last, string Type = "ADT", long PaxId = 201088, string? Ticket = null, string? Passport = null);
@@ -61,8 +60,10 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         private FakeHttpHandler LoggedIn() => _handler.Enqueue(HttpStatusCode.OK, ConfiguredProvider.LoginOk);
 
+        private FakeTicketOrderMarks _marks = new();
+
         private Task<ApiResponseHandler> Ticket(FlightItinerary? itinerary = null) =>
-            ConfiguredProvider.Over(_handler, _ => { _waits++; return Task.CompletedTask; })
+            ConfiguredProvider.Over(_handler, ticketOrderMarks: _marks)
                 .Ticket(itinerary ?? Itinerary(), new Dictionary<string, string>(), string.Empty);
 
         private static TicketingResponse Answer(ApiResponseHandler answer) =>
@@ -75,7 +76,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         // ---- the normal path ----
 
         [Fact]
-        public async Task Booked_hold_is_ordered_once_then_followed_to_Ticketed()
+        public async Task Booked_hold_is_ordered_once_then_read_once_to_Ticketed()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"))
                 .Enqueue(HttpStatusCode.OK, Booking("TicketInProcess"))
@@ -93,16 +94,16 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal(BookingId, body.RootElement.GetProperty("bookingId").GetInt64());
             Assert.False(body.RootElement.TryGetProperty("passengerPassportDetails", out _));
             Assert.False(body.RootElement.TryGetProperty("priceChangeAcceptance", out _)); // a new fare is never accepted automatically
-            Assert.Equal(1, _waits);
+            Assert.Equal(2, Calls(GetBookingPath)); // the check before ordering + the one read after it
         }
 
         [Fact]
-        public async Task Ticket_order_answered_Ticketed_needs_no_polling()
+        public async Task An_unanswered_read_after_the_order_keeps_the_orders_own_answer()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
 
             Assert.Equal(TicketingResponseStatus.Successful, Answer(await Ticket()).Status);
-            Assert.Equal((1, 0), (Calls(GetBookingPath), _waits));
+            Assert.Equal(2, Calls(GetBookingPath));
         }
 
         [Fact]
@@ -115,12 +116,14 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public async Task Ticketing_already_in_process_is_followed_without_resending_the_order()
+        public async Task Ticketing_already_in_process_is_in_progress_without_resending_the_order_or_reading_again()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("TicketInProcess")).Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("TicketInProcess"));
 
-            Assert.Equal(TicketingResponseStatus.Successful, Answer(await Ticket()).Status);
-            Assert.Equal(0, Calls(TicketOrderPath));
+            var answer = Answer(await Ticket());
+
+            Assert.Equal((TicketingResponseStatus.InProgress, CoreFaresTicketingService.InProgressMessage), (answer.Status, answer.Message));
+            Assert.Equal((0, 1), (Calls(TicketOrderPath), Calls(GetBookingPath)));
         }
 
         // ---- refused before TicketOrder (nothing sent: the API refunds) ----
@@ -147,14 +150,17 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Theory]
-        [InlineData("Cancelled")]
-        [InlineData("Failed")]
-        [InlineData("UnConfirmed")]
-        public async Task Booking_that_is_not_a_hold_is_refused_naming_its_status(string status)
+        [InlineData("Cancelled", CoreFaresProvider.CancelledTicketPrefix)]
+        [InlineData("Failed", CoreFaresProvider.NotBookedTicketPrefix)]
+        [InlineData("UnConfirmed", CoreFaresProvider.NotBookedTicketPrefix)]
+        public async Task Booking_that_is_not_booked_is_refused_with_its_prefix_and_status(string status, string prefix)
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking(status));
 
-            Assert.Contains($"'{status}'", ErrorOf(await Ticket()));
+            var error = ErrorOf(await Ticket());
+
+            Assert.StartsWith(prefix, error);
+            Assert.Contains($"status {status}", error);
             Assert.Equal(0, Calls(TicketOrderPath));
         }
 
@@ -240,28 +246,133 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public async Task Ticketing_not_finished_after_polling_is_in_progress_without_tickets()
+        public async Task Ticketing_still_in_process_at_the_one_read_after_the_order_is_in_progress_without_tickets()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.InternalServerError, "{}");
-            for (int poll = 0; poll < 6; poll++)
-            {
-                _handler.Enqueue(HttpStatusCode.OK, Booking("TicketInProcess"));
-            }
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.InternalServerError, "{}")
+                .Enqueue(HttpStatusCode.OK, Booking("TicketInProcess"));
 
             var answer = Answer(await Ticket());
 
             Assert.Equal((TicketingResponseStatus.InProgress, CoreFaresTicketingService.InProgressMessage), (answer.Status, answer.Message));
             Assert.Null(answer.Tickets);
-            Assert.Equal((1, 6), (Calls(TicketOrderPath), _waits));
+            Assert.Equal((1, 2), (Calls(TicketOrderPath), Calls(GetBookingPath)));
         }
 
         [Fact]
-        public async Task Failed_after_the_order_is_refused()
+        public async Task Failed_at_the_read_after_the_order_is_refused_with_the_not_booked_prefix()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.OK, Booking("Failed"));
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.OK, Booking("TicketInProcess"))
+                .Enqueue(HttpStatusCode.OK, Booking("Failed"));
 
-            Assert.Contains("status Failed", ErrorOf(await Ticket()));
+            var error = ErrorOf(await Ticket());
+
+            Assert.StartsWith(CoreFaresProvider.NotBookedTicketPrefix, error);
+            Assert.Contains("status Failed", error);
         }
+
+        // ---- the follow-up job's calls (design doc §7h) ----
+
+        [Theory]
+        [InlineData("Pending")]
+        [InlineData("BookingInProcess")]
+        public async Task A_booking_still_being_booked_is_in_progress_without_an_order_or_more_reads(string status)
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking(status));
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+            Assert.Equal((0, 1), (Calls(TicketOrderPath), Calls(GetBookingPath)));
+            Assert.Empty(_marks.Marked);
+        }
+
+        [Fact]
+        public async Task A_Booked_booking_whose_order_was_already_sent_is_in_progress_never_ordered_again()
+        {
+            _marks.Marked.Add(BookingId);
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"));
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+            Assert.Equal((0, 1), (Calls(TicketOrderPath), Calls(GetBookingPath)));
+        }
+
+        [Fact]
+        public async Task An_unreadable_mark_never_sends_the_order()
+        {
+            _marks = new FakeTicketOrderMarks { FailReads = true };
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"));
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task A_mark_that_cannot_be_written_refuses_without_an_order()
+        {
+            _marks = new FakeTicketOrderMarks { FailWrites = true };
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"));
+
+            Assert.Equal(CoreFaresTicketingService.NotMarkedMessage, ErrorOf(await Ticket()));
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task A_refused_order_removes_the_mark_so_the_booking_can_be_ticketed_again()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).Enqueue(HttpStatusCode.BadRequest, "{\"message\":\"Insufficient balance\"}");
+
+            ErrorOf(await Ticket());
+
+            Assert.Empty(_marks.Marked);
+        }
+
+        [Fact]
+        public async Task A_lost_order_keeps_the_mark()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked")).EnqueueFailure(new TaskCanceledException("deadline"))
+                .Enqueue(HttpStatusCode.OK, Booking("Booked"));
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+            Assert.Contains(BookingId, _marks.Marked);
+        }
+
+        [Fact]
+        public async Task An_unreadable_booking_after_an_order_is_in_progress_not_refused()
+        {
+            _marks.Marked.Add(BookingId);
+            LoggedIn().Enqueue(HttpStatusCode.InternalServerError, "{}");
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+        }
+
+        [Fact]
+        public async Task Not_booked_after_an_order_of_ours_is_still_refused_with_the_not_booked_prefix()
+        {
+            _marks.Marked.Add(BookingId);
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Failed"));
+
+            Assert.StartsWith(CoreFaresProvider.NotBookedTicketPrefix, ErrorOf(await Ticket()));
+        }
+
+        [Theory]
+        [InlineData("Reserved")]
+        [InlineData("")]
+        public async Task An_undocumented_status_is_answered_in_progress_never_refused(string status)
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking(status));
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket()).Status);
+            Assert.Equal((0, 1), (Calls(TicketOrderPath), Calls(GetBookingPath)));
+        }
+
+        [Theory]
+        [InlineData(CoreFaresTicketingService.NotReadMessage, true)]
+        [InlineData(CoreFaresTicketingService.NotSignedInMessage, true)]
+        [InlineData(CoreFaresTicketingService.NotMarkedMessage, true)]
+        [InlineData(CoreFaresTicketingService.LccMessage, false)]
+        [InlineData(CoreFaresProvider.NotBookedTicketPrefix + " (status Failed). Nothing was ticketed.", false)]
+        [InlineData("", false)]
+        [InlineData(null, false)]
+        public void Only_refusals_that_say_nothing_about_the_booking_are_retryable(string? error, bool retryable)
+            => Assert.Equal(retryable, CoreFaresProvider.IsRetryableTicketRefusal(error));
 
         // ---- ticket numbers onto our passengers ----
 

@@ -15,7 +15,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
     {
         private static CoreFaresProvider Provider(ProviderSessionData session, CountingFactory? factory = null) =>
             new(factory ?? new CountingFactory(), new MemoryCache(new MemoryCacheOptions()), NullLogger<CoreFaresProvider>.Instance, NoOpDocumentService.Create(),
-                new FakePreBookStore())
+                new FakePreBookStore(), new FakeTicketOrderMarks())
             {
                 providerSessionData = session
             };

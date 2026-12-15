@@ -7,8 +7,8 @@ using Microsoft.Extensions.Logging;
 namespace BCommerce.AirlineService.CoreFares.Providers
 {
     /// <summary>
-    /// Thrown when a CoreFares booking call's outcome is not proven (no answer, HTTP 5xx, unreadable answer, still in progress
-    /// after polling, tickets on a hold). The Airline API's booking-attempt journal reads an exception as "the supplier may have
+    /// Thrown when a CoreFares booking call's outcome is not proven (no answer, HTTP 5xx, unreadable answer, a status CoreFares
+    /// does not document, tickets on a hold). The Airline API's booking-attempt journal reads an exception as "the supplier may have
     /// acted" and hands the attempt to its reconciler; a returned non-success answer would be read as a refusal instead.
     /// </summary>
     internal sealed class CoreFaresBookingOutcomeUnknownException : Exception
@@ -27,7 +27,14 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         Refused,
 
         /// <summary>PreBook answered a new price; ConfirmBook was not sent, so nothing was booked.</summary>
-        PriceChanged
+        PriceChanged,
+
+        /// <summary>
+        /// CoreFares accepted the booking (it has a booking id) but its one GetBooking still shows it being confirmed
+        /// (BookingInProcess, Pending): not proven booked, not proven refused. The Airline API saves it InProgress and its
+        /// follow-up job confirms it.
+        /// </summary>
+        Pending
     }
 
     /// <param name="Message">For a refusal, the text the agent sees; for a price change, the supplier amounts (log only).</param>
@@ -42,7 +49,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
     /// <summary>
     /// A CoreFares hold: <c>Book</c>; or, when Validate said <c>isPreBook</c>, <c>ConfirmBook</c> with the token BookSSR's
-    /// PreBook left, else <c>PreBook</c> + <c>ConfirmBook</c>; then <c>GetBooking</c> while the booking is in progress. Book
+    /// PreBook left, else <c>PreBook</c> + <c>ConfirmBook</c>; then <c>GetBooking</c> ONCE (design doc §7h). Book
     /// and ConfirmBook are never re-sent (CoreFares: a resend can duplicate the booking). No cancellation token: a client
     /// disconnect must not abort a booking.
     /// </summary>
@@ -66,13 +73,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         private readonly CoreFaresApiClient _client;
         private readonly ILogger _logger;
-        private readonly Func<TimeSpan, Task> _delay;
 
-        public CoreFaresBookingService(CoreFaresApiClient client, ILogger logger, Func<TimeSpan, Task> delay)
+        public CoreFaresBookingService(CoreFaresApiClient client, ILogger logger)
         {
             _client = client;
             _logger = logger;
-            _delay = delay;
         }
 
         public async Task<CoreFaresBookingOutcome> BookAsync(CoreFaresBookingContext context)
@@ -184,30 +189,30 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         private static bool IsSamePrice(decimal left, decimal right) => Math.Abs(left - right) <= CoreFaresConstants.PriceTolerance;
 
-        /// <summary>Follows the booking to a final status: Booked is held, UnConfirmed/Failed/Cancelled is refused, the rest throws.</summary>
+        /// <summary>
+        /// Reads the booking ONCE after the commit (as for our other suppliers), then decides: Booked is held, UnConfirmed/Failed/Cancelled
+        /// is refused, still in progress is pending (the API's follow-up job confirms it), the rest throws.
+        /// </summary>
         private async Task<CoreFaresBookingOutcome> SettleAsync(CoreFaresBooking booking, CoreFaresBookingContext context)
         {
-            for (int poll = 0; ; poll++)
+            var latest = booking.BookingId > 0 ? await ReadOnceAsync(booking, context).ConfigureAwait(false) : booking;
+            string status = latest.Flight?.Status?.Trim() ?? string.Empty;
+            switch (CoreFaresBookingStatus.PhaseOf(status))
             {
-                string status = booking.Flight?.Status?.Trim() ?? string.Empty;
-                switch (CoreFaresBookingStatus.PhaseOf(status))
-                {
-                    case CoreFaresBookingPhase.Held:
-                        return Held(booking, context);
-                    case CoreFaresBookingPhase.NotBooked:
-                        _logger.LogWarning("CoreFares did not confirm the booking. Status={Status} BookingId={BookingId} SessionId={SessionId}",
-                            status, booking.BookingId, context.SessionId);
-                        return Refused($"CoreFares could not confirm the booking (status {status}){SupplierText(booking.ErrorMessage)}. Nothing was booked. Please search again.");
-                    case CoreFaresBookingPhase.Ticketed:
-                        _logger.LogError("CoreFares issued tickets on a hold that was never paid. BookingId={BookingId} Reference={Reference} SessionId={SessionId}",
-                            booking.BookingId, booking.ReferenceNumber, context.SessionId);
-                        throw Unknown($"CoreFares reports booking {booking.BookingId} ({booking.ReferenceNumber}) as ticketed, but it was only to be held.");
-                    case CoreFaresBookingPhase.InProgress:
-                        booking = await PollAsync(booking, poll, context).ConfigureAwait(false);
-                        break;
-                    default:
-                        throw Unknown($"CoreFares answered booking status '{status}' for booking {booking.BookingId}; the outcome is unknown.");
-                }
+                case CoreFaresBookingPhase.Held:
+                    return Held(latest, context);
+                case CoreFaresBookingPhase.NotBooked:
+                    _logger.LogWarning("CoreFares did not confirm the booking. Status={Status} BookingId={BookingId} SessionId={SessionId}",
+                        status, latest.BookingId, context.SessionId);
+                    return Refused($"CoreFares could not confirm the booking (status {status}){SupplierText(latest.ErrorMessage)}. Nothing was booked. Please search again.");
+                case CoreFaresBookingPhase.Ticketed:
+                    _logger.LogError("CoreFares issued tickets on a hold that was never paid. BookingId={BookingId} Reference={Reference} SessionId={SessionId}",
+                        latest.BookingId, latest.ReferenceNumber, context.SessionId);
+                    throw Unknown($"CoreFares reports booking {latest.BookingId} ({latest.ReferenceNumber}) as ticketed, but it was only to be held.");
+                case CoreFaresBookingPhase.InProgress:
+                    return Pending(latest, context);
+                default:
+                    throw Unknown($"CoreFares answered booking status '{status}' for booking {latest.BookingId}; the outcome is unknown.");
             }
         }
 
@@ -224,28 +229,24 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             return new CoreFaresBookingOutcome(CoreFaresBookingVerdict.Held, string.Empty, booking);
         }
 
-        /// <summary>Waits, then reads the booking again. A failed poll keeps the last answer; polls running out throws.</summary>
-        private async Task<CoreFaresBooking> PollAsync(CoreFaresBooking booking, int poll, CoreFaresBookingContext context)
+        /// <summary>Still being confirmed: handed on with its booking id, so the API's follow-up job can read it.</summary>
+        private CoreFaresBookingOutcome Pending(CoreFaresBooking booking, CoreFaresBookingContext context)
         {
-            if (booking.BookingId <= 0)
-            {
-                throw Unknown("CoreFares answered an in-progress booking without a booking id; the booking cannot be followed.");
-            }
+            RequireBookingId(booking);
+            _logger.LogWarning("CoreFares booking still being confirmed; answered pending. BookingId={BookingId} Reference={Reference} Status={Status} SessionId={SessionId}",
+                booking.BookingId, booking.ReferenceNumber, booking.Flight?.Status, context.SessionId);
+            return new CoreFaresBookingOutcome(CoreFaresBookingVerdict.Pending, string.Empty, booking);
+        }
 
-            if (poll >= CoreFaresConstants.BookingMaxPolls)
-            {
-                _logger.LogError("CoreFares booking still in progress after polling; handed over as outcome unknown. BookingId={BookingId} Reference={Reference} Status={Status} SessionId={SessionId}",
-                    booking.BookingId, booking.ReferenceNumber, booking.Flight?.Status, context.SessionId);
-                throw Unknown($"CoreFares booking {booking.BookingId} ({booking.ReferenceNumber}) is still {booking.Flight?.Status}; its outcome is not known yet.");
-            }
-
-            await _delay(CoreFaresConstants.BookingPollInterval).ConfigureAwait(false);
+        /// <summary>The one GetBooking after the commit. An unusable answer keeps the commit's own answer.</summary>
+        private async Task<CoreFaresBooking> ReadOnceAsync(CoreFaresBooking booking, CoreFaresBookingContext context)
+        {
             var operation = GetBookingCall with { Path = $"{CoreFaresConstants.GetBookingPath}/{booking.BookingId}" };
             var call = await Send(context, operation, HttpMethod.Get, null).ConfigureAwait(false);
             var latest = call.Kind == CoreFaresCallKind.Answered ? ReadBooking(call.Body) : null;
             if (latest?.Flight == null)
             {
-                _logger.LogWarning("CoreFares get-booking gave no usable answer; polling again. Kind={Kind} BookingId={BookingId} SessionId={SessionId}",
+                _logger.LogWarning("CoreFares get-booking gave no usable answer; the booking answer decides. Kind={Kind} BookingId={BookingId} SessionId={SessionId}",
                     call.Kind, booking.BookingId, context.SessionId);
                 return booking;
             }
@@ -347,6 +348,14 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         }
 
         private static CoreFaresBookingOutcome Refused(string message) => new(CoreFaresBookingVerdict.Refused, message);
+
+        private static void RequireBookingId(CoreFaresBooking booking)
+        {
+            if (booking.BookingId <= 0)
+            {
+                throw Unknown("CoreFares answered an in-progress booking without a booking id; the booking cannot be followed.");
+            }
+        }
 
         private static CoreFaresBookingOutcomeUnknownException Unknown(string message) => new(message);
     }

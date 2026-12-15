@@ -42,6 +42,34 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             };
         }
 
+        /// <summary>
+        /// CoreFares has the booking but its GetBooking still shows it being confirmed: <see cref="BookingResponseStatus.NoStatus"/> (to
+        /// the Airline API an unknown outcome; the API saves it InProgress) with the same references as <see cref="Held"/>, so the
+        /// API's follow-up job can read the booking by SupplierLocatorCode (design doc §7h).
+        /// </summary>
+        internal const string PendingMessagePrefix = "CoreFares is still confirming this booking";
+
+        public static BookingResponse Pending(FlightItinerary itinerary, CoreFaresBooking booking)
+        {
+            string bookingId = booking.BookingId.ToString(CultureInfo.InvariantCulture);
+            string reference = booking.ReferenceNumber?.Trim() ?? string.Empty;
+            string pnr = PnrOf(booking) ?? bookingId;
+
+            itinerary.PNR = pnr;
+            itinerary.SupplierLocatorCode = bookingId;
+            itinerary.TicketAdvisory = reference;
+
+            return new BookingResponse
+            {
+                Status = BookingResponseStatus.NoStatus,
+                PNR = pnr,
+                ConfirmationNo = reference,
+                Error = $"{PendingMessagePrefix} (reference {reference}). It is saved as In Progress and updated automatically; please do not book it again.",
+                ProdType = ProductType.Flight,
+                FlightItinerary = itinerary
+            };
+        }
+
         /// <summary>BookSSR's PreBook succeeded: the itinerary is answered unchanged (the API prices it again and compares).</summary>
         public static BookingResponse PreBooked(FlightItinerary itinerary) => new()
         {

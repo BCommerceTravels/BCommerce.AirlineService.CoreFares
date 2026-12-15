@@ -3,7 +3,7 @@ using System.Text;
 
 namespace BCommerce.AirlineService.CoreFares.Tests
 {
-    /// <summary>Answers queued responses in order and records every request it receives.</summary>
+    /// <summary>Answers queued responses in order (none left = no answer) and records every request it receives.</summary>
     internal sealed class FakeHttpHandler : HttpMessageHandler
     {
         private readonly Queue<Func<HttpResponseMessage>> _responses = new();
@@ -39,7 +39,8 @@ namespace BCommerce.AirlineService.CoreFares.Tests
                 body,
                 request.Method.Method,
                 request.Headers.Authorization != null));
-            return _responses.Dequeue()();
+            // Nothing queued = no answer (a transport failure), as when the supplier does not respond.
+            return _responses.Count == 0 ? throw new HttpRequestException("FakeHttpHandler: no response queued") : _responses.Dequeue()();
         }
     }
 

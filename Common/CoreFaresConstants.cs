@@ -49,14 +49,13 @@ namespace BCommerce.AirlineService.CoreFares.Common
         /// <summary>Deadline of TicketOrder. Never re-sent when it passes: GetBooking decides.</summary>
         internal static readonly TimeSpan TicketOrderCallTimeout = SupplierCallTimeout;
 
-        /// <summary>GetBooking polls after TicketOrder before the ticketing is answered "in progress" (money kept, followed up).</summary>
-        internal const int TicketingMaxPolls = 6;
+        /// <summary>
+        /// How long the "TicketOrder sent" mark of a booking lives: far past the follow-up job (45 minutes) and any queue-ticket retry.
+        /// </summary>
+        internal static readonly TimeSpan TicketOrderMarkLifetime = TimeSpan.FromDays(7);
 
-        /// <summary>CoreFares: poll GetBooking every 10-30 s while a booking is in progress, never more often than every 10 s.</summary>
-        internal static readonly TimeSpan BookingPollInterval = TimeSpan.FromSeconds(10);
-
-        /// <summary>GetBooking polls before an in-progress booking is handed to the attempt reconciler as "outcome unknown".</summary>
-        internal const int BookingMaxPolls = 6;
+        /// <summary>Redis key prefix of the "TicketOrder sent" mark: <c>{prefix}:{bookingId}</c>.</summary>
+        internal const string TicketOrderMarkKeyPrefix = "CoreFaresTicketOrder";
 
         /// <summary>PreBook's updated total may differ from Validate's by this much (rounding) without being a price change.</summary>
         internal const decimal PriceTolerance = 0.01m;

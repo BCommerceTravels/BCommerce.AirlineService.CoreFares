@@ -19,15 +19,10 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         private const string Reference = "CFR022652783";
 
         private readonly FakeHttpHandler _handler = new();
-        private int _waits;
 
         private static CoreFaresJourneyKey Key => new(SearchId, OptionId, Correlation);
 
-        private CoreFaresProvider Provider() => ConfiguredProvider.Over(_handler, _ =>
-        {
-            _waits++;
-            return Task.CompletedTask;
-        });
+        private CoreFaresProvider Provider() => ConfiguredProvider.Over(_handler);
 
         private static string Facts(bool isPreBook = false, bool? isLcc = false, decimal totalFare = 3050.63m, params string[] requirement) =>
             JsonSerializer.Serialize(new CoreFaresValidationFacts
@@ -200,49 +195,79 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Empty(SupplierCalls("/Air/ConfirmBook"));
         }
 
-        // ---- polling ----
+        // ---- one GetBooking after the booking (design doc §7h) ----
 
         [Fact]
-        public async Task An_in_progress_booking_is_polled_with_GetBooking_until_Booked()
+        public async Task Book_is_followed_by_exactly_one_GetBooking_and_Booked_there_is_held()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess", pnr: null))
-                .Enqueue(HttpStatusCode.OK, BookingBody("Pending", pnr: null))
-                .Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess", pnr: null)).Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
 
             var response = await Book();
 
             Assert.Equal(BookingResponseStatus.Successful, response.Status);
-            var polls = SupplierCalls("/Air/GetBooking/48560").ToList();
-            Assert.Equal(2, polls.Count);
-            Assert.All(polls, poll => Assert.Equal(("GET", Correlation, (string?)null), (poll.Method, poll.Correlation, poll.Body)));
-            Assert.Equal(2, _waits);
+            var read = Assert.Single(SupplierCalls("/Air/GetBooking/48560"));
+            Assert.Equal(("GET", Correlation, (string?)null), (read.Method, read.Correlation, read.Body));
             Assert.Single(SupplierCalls("/Air/Book"));
         }
 
         [Fact]
-        public async Task A_failed_poll_keeps_polling()
+        public async Task Booked_at_Book_is_still_read_once()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Pending"))
-                .Enqueue(HttpStatusCode.InternalServerError, "oops")
-                .Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Booked")).Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
+
+            Assert.Equal(BookingResponseStatus.Successful, (await Book()).Status);
+            Assert.Single(SupplierCalls("/Air/GetBooking/48560"));
+        }
+
+        [Fact]
+        public async Task An_unanswered_GetBooking_keeps_the_Book_answer()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Booked")).Enqueue(HttpStatusCode.InternalServerError, "oops");
 
             Assert.Equal(BookingResponseStatus.Successful, (await Book()).Status);
         }
 
-        [Fact]
-        public async Task Still_in_progress_after_polling_is_an_unknown_outcome_and_Book_is_never_resent()
+        [Theory]
+        [InlineData("Pending")]
+        [InlineData("BookingInProcess")]
+        public async Task Still_being_confirmed_after_the_one_read_is_answered_pending_with_its_booking_id_and_never_read_again(string status)
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Pending"));
-            for (int i = 0; i < 6; i++)
-            {
-                _handler.Enqueue(HttpStatusCode.OK, BookingBody("Pending"));
-            }
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody(status)).Enqueue(HttpStatusCode.OK, BookingBody(status));
 
-            var error = await Assert.ThrowsAsync<CoreFaresBookingOutcomeUnknownException>(() => Book());
+            var itinerary = Itinerary();
+            var response = await Book(itinerary: itinerary);
 
-            Assert.Contains("48560", error.Message);
-            Assert.Equal(6, SupplierCalls("/Air/GetBooking/").Count());
+            // NoStatus: an unknown outcome to the attempt journal; the API saves it InProgress and its follow-up job confirms it.
+            Assert.Equal((BookingResponseStatus.NoStatus, "CTO93T", Reference), (response.Status, response.PNR, response.ConfirmationNo));
+            Assert.Equal(("CTO93T", "48560", Reference), (itinerary.PNR, itinerary.SupplierLocatorCode, itinerary.TicketAdvisory));
+            Assert.StartsWith(CoreFaresBookingMapper.PendingMessagePrefix, response.Error);
+            Assert.Contains(Reference, response.Error);
+            Assert.Single(SupplierCalls("/Air/GetBooking/"));
             Assert.Single(SupplierCalls("/Air/Book"));
+        }
+
+        [Fact]
+        public async Task A_pending_booking_without_a_PNR_is_answered_with_its_booking_id_as_PNR()
+        {
+            string pending = BookingBody("Pending", pnr: null, airlinePnr: null).Replace(Reference, string.Empty);
+            LoggedIn().Enqueue(HttpStatusCode.OK, pending).Enqueue(HttpStatusCode.OK, pending);
+
+            var response = await Book();
+
+            Assert.Equal((BookingResponseStatus.NoStatus, "48560"), (response.Status, response.PNR));
+        }
+
+        [Theory]
+        [InlineData("UnConfirmed")]
+        [InlineData("Failed")]
+        public async Task Not_confirmed_at_the_one_read_after_a_pending_Book_is_a_refusal(string status)
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Pending")).Enqueue(HttpStatusCode.OK, BookingBody(status));
+
+            var response = await Book();
+
+            Assert.Equal(BookingResponseStatus.Failed, response.Status);
+            Assert.Contains(status, response.Error);
         }
 
         [Fact]

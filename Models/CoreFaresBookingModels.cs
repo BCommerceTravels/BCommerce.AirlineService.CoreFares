@@ -171,7 +171,7 @@ namespace BCommerce.AirlineService.CoreFares.Models
         [JsonPropertyName("bookingId")]
         public long BookingId { get; init; }
 
-        /// <summary>Only passengers CoreFares still needs a passport for; left out when none.</summary>
+        /// <summary>Every passenger's passport, by CoreFares paxId (always sent, owner 2026-12-15).</summary>
         [JsonPropertyName("passengerPassportDetails")]
         public List<CoreFaresPassportDetail>? PassengerPassportDetails { get; init; }
     }
@@ -220,10 +220,6 @@ namespace BCommerce.AirlineService.CoreFares.Models
 
         [JsonPropertyName("isLCC")]
         public bool? IsLcc { get; init; }
-
-        /// <summary>True: passports left out at Book must be sent with TicketOrder.</summary>
-        [JsonPropertyName("passportRequiredAtTicketing")]
-        public bool PassportRequiredAtTicketing { get; init; }
 
         /// <summary>
         /// The hold lasts until this time (no timezone documented). Read as text so an unexpected format never makes a real

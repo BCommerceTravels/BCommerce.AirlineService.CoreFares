@@ -45,7 +45,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Passenger = passengers.Length == 0 ? new[] { Ours("Arun", "Kumar") } : passengers
         };
 
-        private static string Booking(string status, bool isLcc = false, bool priceChange = false, bool passportAtTicketing = false, params Pax[] pax)
+        private static string Booking(string status, bool isLcc = false, bool priceChange = false, params Pax[] pax)
         {
             var passengers = (pax.Length == 0 ? new[] { Arun } : pax).Select(p =>
                 "{\"bookingId\":" + BookingId + ",\"referenceNumber\":\"CFR022652783\",\"paxId\":" + p.PaxId + ",\"firstName\":\"" + p.First + "\",\"lastName\":\"" + p.Last +
@@ -53,7 +53,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
                 ",\"tickets\":[" + (p.Ticket == null ? "" : "{\"ticketNumber\":\"" + p.Ticket + "\"}") + "]}");
             return "{\"statusCode\":200,\"result\":{\"flightPassengerList\":[" + string.Join(",", passengers) + "]," +
                 "\"clientflightDetails\":[{\"status\":\"" + status + "\",\"pnr\":\"CTO93T\",\"totalFare\":3120.40,\"isLCC\":" + Bool(isLcc) +
-                ",\"isPriceChange\":" + Bool(priceChange) + ",\"passportRequiredAtTicketing\":" + Bool(passportAtTicketing) + "}]}}";
+                ",\"isPriceChange\":" + Bool(priceChange) + "}]}}";
         }
 
         private static string Bool(bool value) => value ? "true" : "false";
@@ -92,7 +92,8 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal(("POST", "Bearer jwt-1"), (order.Method, order.Authorization));
             using var body = JsonDocument.Parse(order.Body!);
             Assert.Equal(BookingId, body.RootElement.GetProperty("bookingId").GetInt64());
-            Assert.False(body.RootElement.TryGetProperty("passengerPassportDetails", out _));
+            var passport = Assert.Single(body.RootElement.GetProperty("passengerPassportDetails").EnumerateArray()); // always sent
+            Assert.Equal((201088L, "Z1234567"), (passport.GetProperty("paxId").GetInt64(), passport.GetProperty("passportNumber").GetString()));
             Assert.False(body.RootElement.TryGetProperty("priceChangeAcceptance", out _)); // a new fare is never accepted automatically
             Assert.Equal(2, Calls(GetBookingPath)); // the check before ordering + the one read after it
         }
@@ -191,32 +192,89 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         // ---- passports at ticketing ----
 
-        [Fact]
-        public async Task Passports_CoreFares_still_needs_are_sent_by_its_pax_id_and_given_ones_are_not_resent()
+        private JsonElement[] SentPassports()
         {
-            var given = Meena with { Passport = "Y7654321" };
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", passportAtTicketing: true, pax: new[] { Arun, given }))
-                .Enqueue(HttpStatusCode.OK, Booking("Ticketed", pax: new[] { Arun, Meena }));
-
-            var answer = Answer(await Ticket(Itinerary(Ours("ARUN", "kumar"), Ours("Meena", "Kumar", paxId: 2))));
-
-            Assert.Equal(2, answer.Tickets.Length);
             using var body = JsonDocument.Parse(Assert.Single(_handler.Requests, r => r.Uri.EndsWith(TicketOrderPath, StringComparison.Ordinal)).Body!);
-            var passport = Assert.Single(body.RootElement.GetProperty("passengerPassportDetails").EnumerateArray());
-            Assert.Equal((201088L, "Z1234567", "2031-01-15", "2021-01-16", "IN"),
-                (passport.GetProperty("paxId").GetInt64(), passport.GetProperty("passportNumber").GetString(), passport.GetProperty("passportDOE").GetString(),
-                 passport.GetProperty("passportDOI").GetString(), passport.GetProperty("passportIssuedCountry").GetString()));
+            return body.RootElement.GetProperty("passengerPassportDetails").EnumerateArray().Select(p => p.Clone()).ToArray();
         }
 
         [Fact]
-        public async Task A_passport_CoreFares_needs_but_we_lack_is_refused_without_an_order()
+        public async Task Every_passengers_passport_is_sent_by_its_pax_id_even_when_given_at_Book_and_not_required()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", passportAtTicketing: true));
+            var given = Meena with { Passport = "Y7654321" };
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", pax: new[] { Arun, given }))
+                .Enqueue(HttpStatusCode.OK, Booking("Ticketed", pax: new[] { Arun, Meena }));
+
+            var answer = Answer(await Ticket(Itinerary(Ours("ARUN", "kumar"), Ours("Meena", "Kumar", paxId: 2, passport: "Y7654321"))));
+
+            Assert.Equal(2, answer.Tickets.Length);
+            var passports = SentPassports();
+            Assert.Equal(2, passports.Length);
+            Assert.Equal((201088L, "Z1234567", "2031-01-15", "2021-01-16", "IN"),
+                (passports[0].GetProperty("paxId").GetInt64(), passports[0].GetProperty("passportNumber").GetString(), passports[0].GetProperty("passportDOE").GetString(),
+                 passports[0].GetProperty("passportDOI").GetString(), passports[0].GetProperty("passportIssuedCountry").GetString()));
+            Assert.Equal((201089L, "Y7654321"), (passports[1].GetProperty("paxId").GetInt64(), passports[1].GetProperty("passportNumber").GetString()));
+        }
+
+        [Fact]
+        public async Task Same_name_passengers_each_send_their_own_passport()
+        {
+            var twin = Arun with { PaxId = 201090, Ticket = "0982400000003" };
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", pax: new[] { Arun, twin }))
+                .Enqueue(HttpStatusCode.OK, Booking("Ticketed", pax: new[] { Arun, twin }));
+
+            await Ticket(Itinerary(Ours("Arun", "Kumar"), Ours("Arun", "Kumar", paxId: 2, passport: "Z7654321")));
+
+            Assert.Equal(new[] { (201088L, "Z1234567"), (201090L, "Z7654321") },
+                SentPassports().Select(p => (p.GetProperty("paxId").GetInt64(), p.GetProperty("passportNumber").GetString())).ToArray());
+        }
+
+        [Fact]
+        public async Task A_missing_passport_is_refused_without_an_order_even_when_CoreFares_does_not_ask_for_one()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"));
 
             var error = ErrorOf(await Ticket(Itinerary(Ours("Arun", "Kumar", passport: null))));
 
             Assert.Contains("Passenger 1: passport number is required.", error);
             Assert.DoesNotContain("Arun", error); // no passenger data in the text
+            Assert.False(CoreFaresProvider.IsRetryableTicketRefusal(error)); // the agent must fix the passenger first
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task A_national_id_instead_of_a_passport_is_refused_without_an_order()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked"));
+            var traveller = Ours("Arun", "Kumar");
+            traveller.DocType = "I";
+
+            var error = ErrorOf(await Ticket(Itinerary(traveller)));
+
+            Assert.Contains("an identity card is not accepted", error);
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task A_CoreFares_passenger_we_cannot_match_is_refused_without_an_order()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", pax: new[] { Arun, Meena }));
+
+            var error = ErrorOf(await Ticket(Itinerary(Ours("Arun", "Kumar"))));
+
+            Assert.StartsWith(CoreFaresTicketingService.UnmatchedPassengerForPassportMessage, error);
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task A_booking_CoreFares_lists_without_passengers_is_refused_without_an_order()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"flightPassengerList\":[]," +
+                "\"clientflightDetails\":[{\"status\":\"Booked\",\"pnr\":\"CTO93T\",\"totalFare\":3120.40,\"isLCC\":false,\"isPriceChange\":false}]}}");
+
+            var error = ErrorOf(await Ticket());
+
+            Assert.StartsWith(CoreFaresTicketingService.NoPassengersForPassportsMessage, error);
             Assert.Equal(0, Calls(TicketOrderPath));
         }
 

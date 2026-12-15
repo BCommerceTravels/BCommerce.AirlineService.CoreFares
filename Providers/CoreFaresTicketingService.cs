@@ -35,6 +35,8 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         internal const string LccMessage = "This is a low-cost (LCC) booking, which CoreFares tickets itself at booking; it can't be ticketed here.";
         internal const string InProgressMessage = "CoreFares is still confirming this booking and its tickets. The amount stays held, and the booking is updated automatically; please check it again shortly.";
         internal const string TicketedMessage = "PNR Ticket Success";
+        internal const string UnmatchedPassengerForPassportMessage = "A CoreFares passenger could not be matched to this booking's passengers, so their passport details could not be sent.";
+        internal const string NoPassengersForPassportsMessage = "CoreFares returned no passengers for this booking, so passport details could not be sent.";
         internal const string NotMarkedMessage = "The ticket order could not be recorded, so it was not sent to CoreFares. Nothing was ticketed. Please try again.";
 
         private static readonly CoreFaresApiClient.CoreFaresOperation TicketOrderCall = new("ticket-order", CoreFaresConstants.TicketOrderPath,
@@ -197,38 +199,41 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                     "Nothing was ticketed. Please contact support to re-price or release the booking.");
             }
 
-            if (!flight.PassportRequiredAtTicketing)
-            {
-                return null;
-            }
-
-            var passports = PassportsStillNeeded(booking, context.Itinerary, out var problem);
+            var passports = PassportsOfEveryPassenger(booking, context.Itinerary, out var problem);
             if (passports == null)
             {
                 _logger.LogWarning("CoreFares ticketing refused: passport details missing. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
                 return Refused(problem + " Nothing was ticketed.");
             }
 
-            request = new CoreFaresTicketOrderRequest { BookingId = context.BookingId, PassengerPassportDetails = passports.Count == 0 ? null : passports };
+            request = new CoreFaresTicketOrderRequest { BookingId = context.BookingId, PassengerPassportDetails = passports };
             return null;
         }
 
         /// <summary>
-        /// Passport entries for CoreFares passengers without a passport (given at Book ones are not resent), taken from the
-        /// itinerary passenger with the same name and pax type; null with <paramref name="problem"/> when one cannot be built.
+        /// Passport entries for EVERY CoreFares passenger (owner 2026-12-15: always sent, even when given at Book and whatever
+        /// <c>passportRequiredAtTicketing</c> says), taken from the itinerary passenger with the same name and pax type; null
+        /// with <paramref name="problem"/> when CoreFares lists no passengers or one entry cannot be built (fail closed).
         /// </summary>
-        private static List<CoreFaresPassportDetail>? PassportsStillNeeded(CoreFaresBooking booking, FlightItinerary itinerary, out string problem)
+        private static List<CoreFaresPassportDetail>? PassportsOfEveryPassenger(CoreFaresBooking booking, FlightItinerary itinerary, out string problem)
         {
+            var theirPassengers = (booking.FlightPassengerList ?? new List<CoreFaresBookedPassenger>()).Where(p => p != null).ToList();
+            if (theirPassengers.Count == 0)
+            {
+                problem = NoPassengersForPassportsMessage;
+                return null;
+            }
+
             problem = string.Empty;
             var ours = itinerary.Passenger ?? Array.Empty<FlightPassenger>();
             var passports = new List<CoreFaresPassportDetail>();
-            foreach (var theirs in (booking.FlightPassengerList ?? new List<CoreFaresBookedPassenger>()).Where(p => p != null && string.IsNullOrWhiteSpace(p.PassportNumber)))
+            var matched = new HashSet<int>(); // one of ours per CoreFares passenger: same-name travellers never share a passport
+            foreach (var theirs in theirPassengers)
             {
-                int index = Array.FindIndex(ours, p => CoreFaresTicketMapper.NameKey(p.FirstName, p.LastName) == CoreFaresTicketMapper.NameKey(theirs.FirstName, theirs.LastName)
-                    && string.Equals(CoreFaresPassengerMapper.PaxTypeOf(p.Type), theirs.PaxType?.Trim(), StringComparison.OrdinalIgnoreCase));
+                int index = OursFor(theirs, ours, matched);
                 if (index < 0)
                 {
-                    problem = "CoreFares needs passport details for a passenger that could not be matched to this booking's passengers.";
+                    problem = UnmatchedPassengerForPassportMessage;
                     return null;
                 }
 
@@ -238,10 +243,27 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                     return null;
                 }
 
+                matched.Add(index);
                 passports.Add(passport);
             }
 
             return passports;
+        }
+
+        /// <summary>Position of the first not-yet-matched itinerary passenger with the same name and pax type, or -1.</summary>
+        private static int OursFor(CoreFaresBookedPassenger theirs, FlightPassenger[] ours, HashSet<int> matched)
+        {
+            var name = CoreFaresTicketMapper.NameKey(theirs.FirstName, theirs.LastName);
+            for (int index = 0; index < ours.Length; index++)
+            {
+                if (!matched.Contains(index) && ours[index] != null && CoreFaresTicketMapper.NameKey(ours[index].FirstName, ours[index].LastName) == name
+                    && string.Equals(CoreFaresPassengerMapper.PaxTypeOf(ours[index].Type), theirs.PaxType?.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    return index;
+                }
+            }
+
+            return -1;
         }
 
         private ApiResponseHandler Ticketed(CoreFaresBooking booking, CoreFaresTicketingContext context)

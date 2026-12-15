@@ -124,6 +124,9 @@ namespace BCommerce.AirlineService.CoreFares.Common
         internal const string DirectOnlyMaxStops = "0";
         internal const string DefaultFareType = "PUB";
 
+        /// <summary>Cabin baggage shown when CoreFares sends none: the platform's wording for "the airline decides".</summary>
+        internal const string AirlinePolicyCabinBaggage = "As Per Airline Policy";
+
         /// <summary>Prefix of <c>SearchResult.JourneySellKey</c> for results built by this package.</summary>
         internal const string JourneyKeyPrefix = "CoreFares";
 

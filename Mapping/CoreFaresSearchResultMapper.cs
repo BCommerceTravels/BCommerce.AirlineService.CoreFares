@@ -306,7 +306,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                     Craft = segment.EquipmentType ?? string.Empty,
                     DefaultBaggage = Trimmed(allowance?.BaggageInfo),
                     BaggageWeight = Trimmed(allowance?.BaggageInfo),
-                    CarryOnBaggage = Trimmed(allowance?.CabinBaggageInfo),
+                    CarryOnBaggage = CabinBaggage(allowance),
                     Stops = group.Count - 1,
                     StopOver = i < group.Count - 1,
                     ETicketEligible = true,
@@ -318,6 +318,10 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>Adult allowance for the leg's city pair, else for the journey pair, else the first adult entry.</summary>
+        /// <summary>The supplier's cabin allowance ("1PC", "7 KG"), or the airline-policy text when CoreFares sends none.</summary>
+        internal static string CabinBaggage(CoreFaresBaggage? allowance) =>
+            Trimmed(allowance?.CabinBaggageInfo) ?? CoreFaresConstants.AirlinePolicyCabinBaggage;
+
         internal static CoreFaresBaggage? FindAdultBaggage(List<CoreFaresBaggage>? baggage, string segmentPair, string journeyPair)
         {
             var adult = baggage?

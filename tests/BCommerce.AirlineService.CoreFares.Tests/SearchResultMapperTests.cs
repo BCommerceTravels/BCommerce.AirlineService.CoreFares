@@ -118,6 +118,29 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal((0, 0, 0, false), (flight.Group, flight.SegmentId, flight.Stops, flight.StopOver));
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        [InlineData("   ")]
+        public void Missing_cabin_baggage_shows_the_airline_policy(string? cabinBaggage)
+        {
+            var option = DelBlrOption();
+            option.Baggage![0] = new CoreFaresBaggage { PaxType = "ADT", CityPair = "DELBLR", BaggageInfo = "15 KGs", CabinBaggageInfo = cabinBaggage };
+
+            var flight = Map(OneWay(), option).Results.Single().Flights.Single().Single();
+
+            Assert.Equal(("15 KGs", "As Per Airline Policy"), (flight.DefaultBaggage, flight.CarryOnBaggage));
+        }
+
+        [Fact]
+        public void No_baggage_row_for_the_segment_shows_the_airline_policy_for_cabin_baggage()
+        {
+            var option = DelBlrOption();
+            option.Baggage!.Clear();
+
+            Assert.Equal("As Per Airline Policy", Map(OneWay(), option).Results.Single().Flights.Single().Single().CarryOnBaggage);
+        }
+
         [Fact]
         public void Return_option_is_split_into_outbound_and_return_groups()
         {

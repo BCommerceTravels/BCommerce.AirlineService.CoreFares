@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using BCommerce.AirlineService.CoreFares.Mapping;
+using BCommerce.AirlineService.CoreFares.Models;
 using BCommerce.AirlineService.CoreFares.Providers;
 using BCommerce.Shared;
 using BCommerce.Shared.Infra.Handler;
@@ -534,23 +536,71 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Empty(ticket.PtcDetail);
         }
 
-        [Fact]
-        public async Task Each_ticket_has_one_fare_row_per_flight_keyed_like_the_save_attaches_it()
+        /// <summary>XNB-AUH-BOM, one journey (group 0), with what search showed: never what is saved.</summary>
+        private static FlightItinerary XnbBomItinerary(params FlightPassenger[] passengers)
         {
-            var itinerary = Itinerary();
+            var itinerary = Itinerary(passengers);
             itinerary.Segments = new[]
             {
-                new FlightInfo { SegmentId = 0, Origin = new Airport { AirportCode = "AUH" }, Destination = new Airport { AirportCode = "LHR" },
-                    DefaultBaggage = "23Kg", CarryOnBaggage = "7Kg" },
-                new FlightInfo { SegmentId = 0, Origin = new Airport { AirportCode = "LHR" }, Destination = new Airport { AirportCode = "AUH" } }
+                new FlightInfo { Group = 0, SegmentId = 0, Origin = new Airport { AirportCode = "XNB" }, Destination = new Airport { AirportCode = "AUH" },
+                    DefaultBaggage = "SEARCH", CarryOnBaggage = "SEARCH" },
+                new FlightInfo { Group = 0, SegmentId = 1, Origin = new Airport { AirportCode = "AUH" }, Destination = new Airport { AirportCode = "BOM" },
+                    DefaultBaggage = "SEARCH", CarryOnBaggage = "SEARCH" }
             };
-            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
+            return itinerary;
+        }
+
+        /// <summary>A Ticketed GetBooking for Arun with the given <c>airBaggageDetails</c> rows (paxType, cityPair, checked, cabin).</summary>
+        private static string TicketedWithBaggage(params (string Pax, string Pair, string Checked, string Cabin)[] rows) =>
+            Booking("Ticketed").Replace("\"isPriceChange\":false}", "\"isPriceChange\":false,\"airBaggageDetails\":[" + string.Join(",", rows.Select(r =>
+                "{\"paxType\":\"" + r.Pax + "\",\"cityPair\":\"" + r.Pair + "\",\"baggageInfo\":\"" + r.Checked + "\",\"cabinBaggageInfo\":\"" + r.Cabin + "\"}")) + "]}");
+
+        [Fact]
+        public async Task The_baggage_saved_is_what_GetBooking_booked_per_flight_never_search_s()
+        {
+            var itinerary = XnbBomItinerary();
+            LoggedIn().Enqueue(HttpStatusCode.OK, TicketedWithBaggage(("ADT", "XNBAUH", "35 KG", "SB"), ("ADT", "AUHBOM", "30 KG", "7 KG")));
 
             var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
 
-            Assert.Equal(new[] { ("AUH", "LHR", "23Kg", "7Kg"), ("LHR", "AUH", "", "") },
-                rows.Select(r => (r.NVA, r.NVB, r.Baggage, r.CarryOnBaggage)));
-            Assert.All(rows, r => Assert.Equal(("ADT", 0, ""), (r.PaxType, r.SegmentId, r.FareBasis)));
+            Assert.Equal(new[] { (0, "XNB", "AUH", "35 KG", "SB"), (1, "AUH", "BOM", "30 KG", "7 KG") },
+                rows.Select(r => (r.SegmentId, r.NVA, r.NVB, r.Baggage, r.CarryOnBaggage)));
+            Assert.All(rows, r => Assert.Equal(("ADT", ""), (r.PaxType, r.FareBasis)));
+            Assert.Equal("SB,7 KG", itinerary.Passenger[0].CabinBaggage);
+        }
+
+        [Fact]
+        public async Task A_journey_wide_GetBooking_row_covers_each_of_its_flights()
+        {
+            var itinerary = XnbBomItinerary();
+            LoggedIn().Enqueue(HttpStatusCode.OK, TicketedWithBaggage(("ADT", "XNBBOM", "35 KG", "SB")));
+
+            var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
+
+            Assert.Equal(new[] { "35 KG", "35 KG" }, rows.Select(r => r.Baggage));
+        }
+
+        [Fact]
+        public async Task Without_a_GetBooking_row_for_the_flight_and_pax_type_nothing_is_saved_not_search_s_baggage()
+        {
+            var itinerary = XnbBomItinerary();
+            LoggedIn().Enqueue(HttpStatusCode.OK, TicketedWithBaggage(("CHD", "XNBAUH", "20 KG", "SB")));
+
+            var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
+
+            Assert.All(rows, r => Assert.Equal(("", ""), (r.Baggage, r.CarryOnBaggage)));
+            Assert.Equal(",", itinerary.Passenger[0].CabinBaggage);
+        }
+
+        [Theory]
+        [InlineData("CNN")]
+        [InlineData("CHD")]
+        public void A_child_takes_the_child_row_whichever_code_CoreFares_uses(string code)
+        {
+            var segments = XnbBomItinerary().Segments;
+            var rows = new List<CoreFaresBaggage> { new() { PaxType = "ADT", CityPair = "XNBAUH", BaggageInfo = "35 KG" }, new() { PaxType = code, CityPair = "XNBAUH", BaggageInfo = "20 KG" } };
+
+            Assert.Equal("20 KG", CoreFaresTicketMapper.BookedBaggage(rows, "CHD", segments[0], segments)!.BaggageInfo);
         }
 
         [Fact]

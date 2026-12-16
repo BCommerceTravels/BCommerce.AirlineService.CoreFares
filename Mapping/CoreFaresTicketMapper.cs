@@ -25,8 +25,10 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             var matches = MatchByName(ours, theirs);
             MatchByPosition(ours, theirs, matches);
 
+            var baggage = booking.Flight?.AirBaggageDetails;
             var tickets = ours.Select((passenger, index) => ToTicket(itinerary, passenger,
-                matches.TryGetValue(index, out var match) ? TicketNumbersOf(match) : Array.Empty<string>(), booking.ReferenceNumber)).ToArray();
+                matches.TryGetValue(index, out var match) ? TicketNumbersOf(match) : Array.Empty<string>(), booking.ReferenceNumber, baggage)).ToArray();
+            ApplyCabinBaggage(itinerary, ours, baggage);
             return new CoreFaresTicketMapping(tickets, tickets.Count(t => string.IsNullOrWhiteSpace(t.TicketNumber)));
         }
 
@@ -75,7 +77,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         /// The passenger's ticket: the first number is <c>TicketNumber</c>; further numbers (conjunction tickets, e.g. a long
         /// multi-city journey) go to <c>ConjunctionNumber</c> joined with <see cref="ConjunctionSeparator"/>, so none is lost.
         /// </summary>
-        private static Ticket ToTicket(FlightItinerary itinerary, FlightPassenger passenger, IReadOnlyList<string> ticketNumbers, string? reference) => new()
+        private static Ticket ToTicket(FlightItinerary itinerary, FlightPassenger passenger, IReadOnlyList<string> ticketNumbers, string? reference,
+            List<CoreFaresBaggage>? baggage) => new()
         {
             CreatedBy = itinerary.CreatedBy,
             CreatedOn = DateTime.Now,
@@ -92,29 +95,84 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             ConjunctionNumber = string.Join(ConjunctionSeparator, ticketNumbers.Skip(1)),
             ValidatingAriline = itinerary.ValidatingAirlineCode,
             TicketAdvisory = reference?.Trim() ?? string.Empty,
-            PtcDetail = PtcDetailsOf(itinerary, passenger)
+            PtcDetail = PtcDetailsOf(itinerary, passenger, baggage)
         };
 
         /// <summary>
         /// The passenger's fare row per flight (SegmentPTCDetail): never null, as the Airline API's booking save adds every ticket's
         /// rows (a null list made it throw, so a Ticketed booking was not saved). One row per segment, keyed like the API attaches
-        /// them (segment id + origin + destination airport), with the baggage search showed for that flight. CoreFares gives no
-        /// fare basis, so it stays empty; no FlightKey either (FlightInfo computes it and throws without a flight number).
+        /// them (segment id + origin + destination airport). The baggage is GetBooking's only (what CoreFares booked), never
+        /// search's: none booked for that flight and pax type leaves it empty (the e-ticket then shows "Airline Policy").
+        /// CoreFares gives no fare basis, so it stays empty; no FlightKey either (FlightInfo computes it and throws without a
+        /// flight number).
         /// </summary>
-        internal static List<SegmentPTCDetail> PtcDetailsOf(FlightItinerary itinerary, FlightPassenger passenger) =>
-            (itinerary.Segments ?? Array.Empty<FlightInfo>())
-                .Where(segment => segment != null)
-                .Select(segment => new SegmentPTCDetail
+        internal static List<SegmentPTCDetail> PtcDetailsOf(FlightItinerary itinerary, FlightPassenger passenger, List<CoreFaresBaggage>? baggage)
+        {
+            var segments = SegmentsOf(itinerary);
+            return segments.Select(segment =>
+            {
+                var booked = BookedBaggage(baggage, PaxType(passenger), segment, segments);
+                return new SegmentPTCDetail
                 {
                     SegmentId = segment.SegmentId,
                     PaxType = PaxType(passenger),
                     FareBasis = string.Empty,
                     NVA = segment.Origin?.AirportCode ?? string.Empty,
                     NVB = segment.Destination?.AirportCode ?? string.Empty,
-                    Baggage = segment.DefaultBaggage ?? string.Empty,
-                    CarryOnBaggage = segment.CarryOnBaggage ?? string.Empty
-                })
-                .ToList();
+                    Baggage = CoreFaresSearchResultMapper.Trimmed(booked?.BaggageInfo) ?? string.Empty,
+                    CarryOnBaggage = CoreFaresSearchResultMapper.Trimmed(booked?.CabinBaggageInfo) ?? string.Empty
+                };
+            }).ToList();
+        }
+
+        /// <summary>
+        /// Each passenger's hand baggage (the e-ticket reads <c>CabinBaggage</c>, one entry per segment, comma-separated) is
+        /// replaced by what GetBooking booked; a flight GetBooking names none for stays empty ("Airline Policy").
+        /// </summary>
+        private static void ApplyCabinBaggage(FlightItinerary itinerary, FlightPassenger[] passengers, List<CoreFaresBaggage>? baggage)
+        {
+            var segments = SegmentsOf(itinerary);
+            if (segments.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var passenger in passengers.Where(p => p != null))
+            {
+                passenger.CabinBaggage = string.Join(",", segments.Select(segment =>
+                    CoreFaresSearchResultMapper.Trimmed(BookedBaggage(baggage, PaxType(passenger), segment, segments)?.CabinBaggageInfo) ?? string.Empty));
+            }
+        }
+
+        private static List<FlightInfo> SegmentsOf(FlightItinerary itinerary) =>
+            (itinerary.Segments ?? Array.Empty<FlightInfo>()).Where(segment => segment != null).ToList();
+
+        /// <summary>
+        /// GetBooking's baggage row for this pax type (CHD and CNN are the same) on this flight: the segment's city pair, else
+        /// its journey's (first origin to last destination of the same group), as CoreFares states it either way.
+        /// </summary>
+        internal static CoreFaresBaggage? BookedBaggage(List<CoreFaresBaggage>? baggage, string paxType, FlightInfo segment, IReadOnlyList<FlightInfo> segments)
+        {
+            var rows = baggage?.Where(b => b != null && SamePaxType(b.PaxType, paxType)).ToList();
+            if (rows is not { Count: > 0 })
+            {
+                return null;
+            }
+
+            var journey = segments.Where(s => s.Group == segment.Group).ToList();
+            string segmentPair = Code(segment.Origin?.AirportCode) + Code(segment.Destination?.AirportCode);
+            string journeyPair = Code(journey[0].Origin?.AirportCode) + Code(journey[^1].Destination?.AirportCode);
+            return rows.FirstOrDefault(b => Code(CoreFaresSearchResultMapper.PairOf(b)) == segmentPair)
+                ?? rows.FirstOrDefault(b => Code(CoreFaresSearchResultMapper.PairOf(b)) == journeyPair);
+        }
+
+        private static bool SamePaxType(string? theirs, string ours)
+        {
+            string code = Code(theirs) == "CNN" ? "CHD" : Code(theirs);
+            return code == Code(ours);
+        }
+
+        private static string Code(string? value) => (value ?? string.Empty).Trim().ToUpperInvariant();
 
         /// <summary>The passenger's distinct ticket numbers, in CoreFares' order.</summary>
         private static string[] TicketNumbersOf(CoreFaresBookedPassenger passenger) =>

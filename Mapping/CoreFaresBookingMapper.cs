@@ -70,6 +70,30 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             };
         }
 
+        /// <summary>
+        /// An LCC booking CoreFares ticketed at booking (design doc §7i): Successful with the same references as <see cref="Held"/>
+        /// (no hold status, no ticket time limit). The tickets come from the same GetBooking answer (CoreFaresProvider.IssuedTickets): no Ticket call.
+        /// </summary>
+        public static BookingResponse Issued(FlightItinerary itinerary, CoreFaresBooking booking)
+        {
+            string bookingId = booking.BookingId.ToString(CultureInfo.InvariantCulture);
+            string reference = booking.ReferenceNumber?.Trim() ?? string.Empty;
+            string pnr = PnrOf(booking) ?? bookingId;
+
+            itinerary.PNR = pnr;
+            itinerary.SupplierLocatorCode = bookingId;
+            itinerary.TicketAdvisory = reference;
+
+            return new BookingResponse
+            {
+                Status = BookingResponseStatus.Successful,
+                PNR = pnr,
+                ConfirmationNo = reference,
+                ProdType = ProductType.Flight,
+                FlightItinerary = itinerary
+            };
+        }
+
         /// <summary>BookSSR's PreBook succeeded: the itinerary is answered unchanged (the API prices it again and compares).</summary>
         public static BookingResponse PreBooked(FlightItinerary itinerary) => new()
         {

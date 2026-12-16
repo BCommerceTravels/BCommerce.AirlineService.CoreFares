@@ -523,6 +523,37 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
+        public async Task Every_ticket_carries_a_fare_row_list_even_without_segments()
+        {
+            // The Airline API's save adds every ticket's PtcDetail; a null list threw and the Ticketed booking was not saved (9KWD74).
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
+
+            var ticket = Assert.Single(Answer(await Ticket()).Tickets);
+
+            Assert.NotNull(ticket.PtcDetail);
+            Assert.Empty(ticket.PtcDetail);
+        }
+
+        [Fact]
+        public async Task Each_ticket_has_one_fare_row_per_flight_keyed_like_the_save_attaches_it()
+        {
+            var itinerary = Itinerary();
+            itinerary.Segments = new[]
+            {
+                new FlightInfo { SegmentId = 0, Origin = new Airport { AirportCode = "AUH" }, Destination = new Airport { AirportCode = "LHR" },
+                    DefaultBaggage = "23Kg", CarryOnBaggage = "7Kg" },
+                new FlightInfo { SegmentId = 0, Origin = new Airport { AirportCode = "LHR" }, Destination = new Airport { AirportCode = "AUH" } }
+            };
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Ticketed"));
+
+            var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
+
+            Assert.Equal(new[] { ("AUH", "LHR", "23Kg", "7Kg"), ("LHR", "AUH", "", "") },
+                rows.Select(r => (r.NVA, r.NVB, r.Baggage, r.CarryOnBaggage)));
+            Assert.All(rows, r => Assert.Equal(("ADT", 0, ""), (r.PaxType, r.SegmentId, r.FareBasis)));
+        }
+
+        [Fact]
         public async Task An_unmatched_name_takes_the_same_position_when_the_counts_agree()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Ticketed", pax: new Pax("ARUNKUMAR", "MR", Ticket: "0982400000009")));

@@ -91,8 +91,30 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             TicketNumber = ticketNumbers.FirstOrDefault() ?? string.Empty,
             ConjunctionNumber = string.Join(ConjunctionSeparator, ticketNumbers.Skip(1)),
             ValidatingAriline = itinerary.ValidatingAirlineCode,
-            TicketAdvisory = reference?.Trim() ?? string.Empty
+            TicketAdvisory = reference?.Trim() ?? string.Empty,
+            PtcDetail = PtcDetailsOf(itinerary, passenger)
         };
+
+        /// <summary>
+        /// The passenger's fare row per flight (SegmentPTCDetail): never null, as the Airline API's booking save adds every ticket's
+        /// rows (a null list made it throw, so a Ticketed booking was not saved). One row per segment, keyed like the API attaches
+        /// them (segment id + origin + destination airport), with the baggage search showed for that flight. CoreFares gives no
+        /// fare basis, so it stays empty; no FlightKey either (FlightInfo computes it and throws without a flight number).
+        /// </summary>
+        internal static List<SegmentPTCDetail> PtcDetailsOf(FlightItinerary itinerary, FlightPassenger passenger) =>
+            (itinerary.Segments ?? Array.Empty<FlightInfo>())
+                .Where(segment => segment != null)
+                .Select(segment => new SegmentPTCDetail
+                {
+                    SegmentId = segment.SegmentId,
+                    PaxType = PaxType(passenger),
+                    FareBasis = string.Empty,
+                    NVA = segment.Origin?.AirportCode ?? string.Empty,
+                    NVB = segment.Destination?.AirportCode ?? string.Empty,
+                    Baggage = segment.DefaultBaggage ?? string.Empty,
+                    CarryOnBaggage = segment.CarryOnBaggage ?? string.Empty
+                })
+                .ToList();
 
         /// <summary>The passenger's distinct ticket numbers, in CoreFares' order.</summary>
         private static string[] TicketNumbersOf(CoreFaresBookedPassenger passenger) =>

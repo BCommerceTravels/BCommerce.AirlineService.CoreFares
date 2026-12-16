@@ -348,7 +348,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 ?? adult[0];
         }
 
-        private static string PairOf(CoreFaresBaggage b) =>
+        internal static string PairOf(CoreFaresBaggage b) =>
             string.IsNullOrWhiteSpace(b.CityPair) ? Code(b.Origin) + Code(b.Destination) : b.CityPair!.Replace("-", string.Empty);
 
         internal static string StripCarrierPrefix(string? flightNumber, string carrier)

@@ -244,6 +244,10 @@ namespace BCommerce.AirlineService.CoreFares.Models
 
         [JsonIgnore]
         public IEnumerable<CoreFaresBookedSegment> Segments => AirFlightSegments ?? FlightSegments ?? new List<CoreFaresBookedSegment>();
+
+        /// <summary>The baggage CoreFares booked, per flight (city pair) and pax type: what a Ticketed booking is saved with.</summary>
+        [JsonPropertyName("airBaggageDetails")]
+        public List<CoreFaresBaggage>? AirBaggageDetails { get; init; }
     }
 
     internal sealed class CoreFaresBookedSegment

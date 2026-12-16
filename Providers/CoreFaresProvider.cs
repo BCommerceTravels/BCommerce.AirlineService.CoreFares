@@ -23,7 +23,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
     /// The provider runs only for agents whose session holds a supplier row named "CoreFares"
     /// (ConfigurationHelper.FindSupplier), so it has no effect on any other supplier.
     /// </summary>
-    public class CoreFaresProvider : IFlightServiceProvider, ICoreFaresIssuedTickets
+    public class CoreFaresProvider : IFlightServiceProvider, ICoreFaresPayNow
     {
         /// <summary>Named HttpClient the Airline API registers (gzip + <see cref="HttpClientTimeout"/> ceiling).</summary>
         public const string HttpClientName = CoreFaresConstants.HttpClientName;
@@ -278,11 +278,12 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         #region Booking (hold)
 
         internal const string PriceAgainMessage = "This CoreFares fare must be priced again before it can be booked. Please price the flight again.";
-        internal const string LccNotHeldMessage = "This CoreFares fare is a low-cost fare that CoreFares tickets at booking, so it can't be held. Please use Pay Now to book and ticket it.";
+        public const string LccNotHeldMessage = "This CoreFares fare is a low-cost fare that CoreFares tickets at booking, so it can't be held. Please use Pay Now to book and ticket it.";
 
         /// <summary>
-        /// True when Validate said the fare is LCC: CoreFares then tickets it at Book, so the Airline API holds the money BEFORE
-        /// the booking and marks the itinerary IsLCC (design doc §7i). False for a non-LCC fare or unknown facts.
+        /// True when Validate said the fare is LCC: CoreFares then tickets it at Book, so only Pay Now books it: the Airline API
+        /// holds the money BEFORE the booking and calls <see cref="AllowTicketAtBooking"/>; Hold refuses it (design doc §7i).
+        /// False for a non-LCC fare or unknown facts.
         /// </summary>
         public static bool IssuesTicketAtBooking(string? transactionIdentifier) =>
             CoreFaresValidationFacts.TryRead(transactionIdentifier)?.IsLcc == true;
@@ -297,6 +298,8 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         public async Task<ApiResponseHandler> Booking(FlightItinerary itinerary, string TransactionIdentifier, SessionData sessionData)
         {
             IssuedTickets = null;
+            bool payNow = _ticketAtBookingAllowed;
+            _ticketAtBookingAllowed = false; // one Booking call per permission
             string sessionId = LogSessionId();
 
             var facts = CoreFaresValidationFacts.TryRead(TransactionIdentifier);
@@ -313,9 +316,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return NotBooked(itinerary, PriceAgainMessage);
             }
 
-            // An LCC fare is ticketed by Book itself (design doc §7i): only Pay Now books it, after holding the money and
-            // marking the itinerary IsLCC. The Hold button never sets that mark, so a hold of an LCC fare is refused here.
-            if (facts.IsLcc == true && !itinerary.IsLCC)
+            // An LCC fare is ticketed by Book itself (design doc §7i): only Pay Now books it, after holding the money and calling
+            // AllowTicketAtBooking. itinerary.IsLCC is no proof: search fills it on every path, Hold included.
+            if (facts.IsLcc == true && !payNow)
             {
                 _logger.LogWarning("CoreFares booking refused: an LCC fare cannot be held (Pay Now only). FlightOptionId={FlightOptionId} SessionId={SessionId}",
                     key!.FlightOptionId, sessionId);
@@ -347,6 +350,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 _ => CoreFaresBookingMapper.NotBooked(itinerary, outcome.Message)
             });
         }
+
+        private bool _ticketAtBookingAllowed;
+
+        /// <inheritdoc />
+        public void AllowTicketAtBooking() => _ticketAtBookingAllowed = true;
 
         /// <inheritdoc />
         public Ticket[]? IssuedTickets { get; private set; }

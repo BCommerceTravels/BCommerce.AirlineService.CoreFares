@@ -75,9 +75,15 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         private FakeHttpHandler LoggedIn() => _handler.Enqueue(HttpStatusCode.OK, ConfiguredProvider.LoginOk);
 
-        private async Task<BookingResponse> Book(string? facts = null, FlightItinerary? itinerary = null)
+        private async Task<BookingResponse> Book(string? facts = null, FlightItinerary? itinerary = null, bool payNow = false)
         {
-            var answer = Assert.IsType<ApiOkResponse>(await Provider().Booking(itinerary ?? Itinerary(), facts ?? Facts(), new SessionData()));
+            var provider = Provider();
+            if (payNow)
+            {
+                provider.AllowTicketAtBooking();
+            }
+
+            var answer = Assert.IsType<ApiOkResponse>(await provider.Booking(itinerary ?? Itinerary(), facts ?? Facts(), new SessionData()));
             return Assert.IsType<BookingResponse>(answer.Result);
         }
 
@@ -333,27 +339,47 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         // ---- LCC: Pay Now only, Book issues the ticket (design doc §7i) ----
 
-        private static FlightItinerary PayNow()
+        /// <summary>An LCC itinerary as the API builds it on EVERY path, Hold included: IsLCC comes from the search result.</summary>
+        private static FlightItinerary LccFare()
         {
             var itinerary = Itinerary();
-            itinerary.IsLCC = true; // set by the API's Pay Now after it holds the money
+            itinerary.IsLCC = true;
             itinerary.ValidatingAirlineCode = "6E";
             return itinerary;
         }
 
-        [Fact]
-        public async Task An_LCC_fare_is_never_held()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)] // RP-1: the itinerary of a Hold is IsLCC from search, which is no Pay Now proof
+        public async Task An_LCC_fare_is_never_held(bool isLccFromSearch)
         {
-            var response = await Book(Facts(isLcc: true));
+            var itinerary = isLccFromSearch ? LccFare() : Itinerary();
+
+            var response = await Book(Facts(isLcc: true), itinerary);
 
             Assert.Equal((BookingResponseStatus.Failed, CoreFaresProvider.LccNotHeldMessage), (response.Status, response.Error));
             Assert.Empty(_handler.Requests);
         }
 
         [Fact]
+        public async Task The_Pay_Now_permission_covers_one_booking_only()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess")).Enqueue(HttpStatusCode.OK, BookingBody("Ticketed", ticket: "CTO93T"));
+            var provider = Provider();
+            provider.AllowTicketAtBooking();
+            await provider.Booking(LccFare(), Facts(isLcc: true), new SessionData());
+            int callsAfterPayNow = _handler.Requests.Count;
+
+            var again = (BookingResponse)((ApiOkResponse)await provider.Booking(LccFare(), Facts(isLcc: true), new SessionData())).Result;
+
+            Assert.Equal((BookingResponseStatus.Failed, CoreFaresProvider.LccNotHeldMessage), (again.Status, again.Error));
+            Assert.Equal(callsAfterPayNow, _handler.Requests.Count);
+        }
+
+        [Fact]
         public async Task A_fare_Validate_did_not_type_as_LCC_or_not_is_refused_before_any_call()
         {
-            var response = await Book(Facts(isLcc: null), PayNow());
+            var response = await Book(Facts(isLcc: null), LccFare(), payNow: true);
 
             Assert.Equal((BookingResponseStatus.Failed, CoreFaresProvider.PriceAgainMessage), (response.Status, response.Error));
             Assert.Empty(_handler.Requests);
@@ -363,8 +389,9 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         public async Task Pay_Now_of_an_LCC_fare_books_once_and_is_issued_with_the_tickets_of_that_one_GetBooking()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess")).Enqueue(HttpStatusCode.OK, BookingBody("Ticketed", ticket: "CTO93T"));
-            var itinerary = PayNow();
+            var itinerary = LccFare();
             var provider = Provider();
+            provider.AllowTicketAtBooking();
 
             var response = (BookingResponse)((ApiOkResponse)await provider.Booking(itinerary, Facts(isLcc: true), new SessionData())).Result;
 
@@ -382,8 +409,9 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess")).Enqueue(HttpStatusCode.OK, BookingBody("Ticketed"));
             var provider = Provider();
+            provider.AllowTicketAtBooking();
 
-            var response = (BookingResponse)((ApiOkResponse)await provider.Booking(PayNow(), Facts(isLcc: true), new SessionData())).Result;
+            var response = (BookingResponse)((ApiOkResponse)await provider.Booking(LccFare(), Facts(isLcc: true), new SessionData())).Result;
 
             Assert.Equal(BookingResponseStatus.NoStatus, response.Status);
             Assert.Null(provider.IssuedTickets);
@@ -398,7 +426,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess")).Enqueue(HttpStatusCode.OK, BookingBody(status));
 
-            var response = await Book(Facts(isLcc: true), PayNow());
+            var response = await Book(Facts(isLcc: true), LccFare(), payNow: true);
 
             Assert.Equal(BookingResponseStatus.NoStatus, response.Status);
             Assert.StartsWith(CoreFaresBookingMapper.PendingMessagePrefix, response.Error);
@@ -409,16 +437,16 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("BookingInProcess")).Enqueue(HttpStatusCode.OK, BookingBody("UnConfirmed"));
 
-            Assert.Equal(BookingResponseStatus.Failed, (await Book(Facts(isLcc: true), PayNow())).Status);
+            Assert.Equal(BookingResponseStatus.Failed, (await Book(Facts(isLcc: true), LccFare(), payNow: true)).Status);
         }
 
         [Fact]
         public async Task A_non_LCC_fare_marked_by_Pay_Now_is_still_held_not_issued()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, BookingBody("Booked")).Enqueue(HttpStatusCode.OK, BookingBody("Booked"));
-            var itinerary = PayNow();
+            var itinerary = LccFare();
 
-            Assert.Equal(BookingResponseStatus.Successful, (await Book(Facts(isLcc: false), itinerary)).Status);
+            Assert.Equal(BookingResponseStatus.Successful, (await Book(Facts(isLcc: false), itinerary, payNow: true)).Status);
             Assert.Equal(CoreFaresBookingMapper.HoldBookingStatusId, itinerary.BookingStatusId);
         }
 

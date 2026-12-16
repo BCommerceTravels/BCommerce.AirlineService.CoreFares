@@ -126,8 +126,9 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>
-        /// Each passenger's hand baggage (the e-ticket reads <c>CabinBaggage</c>, one entry per segment, comma-separated) is
-        /// replaced by what GetBooking booked; a flight GetBooking names none for stays empty ("Airline Policy").
+        /// Each passenger's hand baggage (the e-ticket reads <c>CabinBaggage</c>, one entry per segment, comma-separated) takes
+        /// what GetBooking booked; on a flight GetBooking names none for, the passenger page's entry is kept (owner 2026-12-16).
+        /// GetBooking naming none at all leaves the passenger page's value exactly as it was.
         /// </summary>
         private static void ApplyCabinBaggage(FlightItinerary itinerary, FlightPassenger[] passengers, List<CoreFaresBaggage>? baggage)
         {
@@ -139,8 +140,15 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
             foreach (var passenger in passengers.Where(p => p != null))
             {
-                passenger.CabinBaggage = string.Join(",", segments.Select(segment =>
-                    CoreFaresSearchResultMapper.Trimmed(BookedBaggage(baggage, PaxType(passenger), segment, segments)?.CabinBaggageInfo) ?? string.Empty));
+                var booked = segments.Select(segment =>
+                    CoreFaresSearchResultMapper.Trimmed(BookedBaggage(baggage, PaxType(passenger), segment, segments)?.CabinBaggageInfo)).ToList();
+                if (booked.All(cabin => cabin == null))
+                {
+                    continue;
+                }
+
+                var entered = passenger.CabinBaggage?.Split(',') ?? Array.Empty<string>();
+                passenger.CabinBaggage = string.Join(",", booked.Select((cabin, index) => cabin ?? (index < entered.Length ? entered[index] : string.Empty)));
             }
         }
 

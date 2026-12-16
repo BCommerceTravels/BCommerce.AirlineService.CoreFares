@@ -581,15 +581,28 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public async Task Without_a_GetBooking_row_for_the_flight_and_pax_type_nothing_is_saved_not_search_s_baggage()
+        public async Task Without_a_GetBooking_row_for_the_flight_and_pax_type_no_bag_is_saved_and_the_passenger_page_hand_bag_stays()
         {
             var itinerary = XnbBomItinerary();
+            itinerary.Passenger[0].CabinBaggage = "10 Kg / 1PC";
             LoggedIn().Enqueue(HttpStatusCode.OK, TicketedWithBaggage(("CHD", "XNBAUH", "20 KG", "SB")));
 
             var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
 
             Assert.All(rows, r => Assert.Equal(("", ""), (r.Baggage, r.CarryOnBaggage)));
-            Assert.Equal(",", itinerary.Passenger[0].CabinBaggage);
+            Assert.Equal("10 Kg / 1PC", itinerary.Passenger[0].CabinBaggage);
+        }
+
+        [Fact]
+        public async Task A_flight_GetBooking_names_no_hand_bag_for_keeps_the_passenger_page_entry()
+        {
+            var itinerary = XnbBomItinerary();
+            itinerary.Passenger[0].CabinBaggage = "7 Kg,8 Kg";
+            LoggedIn().Enqueue(HttpStatusCode.OK, TicketedWithBaggage(("ADT", "XNBAUH", "35 KG", "SB"), ("ADT", "AUHBOM", "30 KG", "")));
+
+            await Ticket(itinerary);
+
+            Assert.Equal("SB,8 Kg", itinerary.Passenger[0].CabinBaggage);
         }
 
         [Theory]

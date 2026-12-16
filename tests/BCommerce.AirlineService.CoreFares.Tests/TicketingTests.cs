@@ -129,13 +129,57 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         // ---- refused before TicketOrder (nothing sent: the API refunds) ----
 
+        // ---- LCC: CoreFares tickets it at booking; never a TicketOrder (design doc §7i) ----
+
+        private static FlightItinerary LccItinerary()
+        {
+            var itinerary = Itinerary();
+            itinerary.IsLCC = true;
+            return itinerary;
+        }
+
         [Fact]
-        public async Task Lcc_booking_is_refused_without_an_order()
+        public async Task An_LCC_booking_shown_Booked_is_waited_for_and_never_ordered()
         {
             LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Booked", isLcc: true));
 
-            Assert.Equal(CoreFaresTicketingService.LccMessage, ErrorOf(await Ticket()));
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket(LccItinerary())).Status);
             Assert.Equal(0, Calls(TicketOrderPath));
+            Assert.Empty(_marks.Marked);
+        }
+
+        [Fact]
+        public async Task An_LCC_booking_ticketed_by_CoreFares_takes_the_airline_pnr_as_ticket_number()
+        {
+            // The live 6E sample (2026-12-15): ticketNumber = airline PNR, list spelled clientFlightDetails.
+            LoggedIn().Enqueue(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"flightPassengerList\":[{\"bookingId\":" + BookingId +
+                ",\"referenceNumber\":\"CFR122669933\",\"paxId\":252906,\"firstName\":\"ARUN\",\"lastName\":\"KUMAR\",\"paxType\":\"ADT\"," +
+                "\"tickets\":[{\"ticketNumber\":\"YWFBH19\"}],\"extraBaggage\":[],\"seats\":[]}]," +
+                "\"clientFlightDetails\":[{\"validatingCarrier\":\"6E\",\"totalFare\":336.26,\"airFlightSegments\":[{\"airlinePnr\":\"YWFBH19\"}]," +
+                "\"status\":\"Ticketed\",\"pnr\":\"YWFBH19\",\"isLCC\":true,\"isPriceChange\":false}],\"errorMessage\":null}}");
+
+            var answer = Answer(await Ticket(LccItinerary()));
+
+            Assert.Equal((TicketingResponseStatus.Successful, "YWFBH19"), (answer.Status, answer.PNR));
+            Assert.Equal("YWFBH19", Assert.Single(answer.Tickets).TicketNumber);
+            Assert.Equal(0, Calls(TicketOrderPath));
+        }
+
+        [Fact]
+        public async Task An_unreadable_LCC_booking_is_in_progress_never_refused()
+        {
+            // Book may already have ticketed it: refusing would release money for an issued ticket.
+            LoggedIn().Enqueue(HttpStatusCode.InternalServerError, "{}");
+
+            Assert.Equal(TicketingResponseStatus.InProgress, Answer(await Ticket(LccItinerary())).Status);
+        }
+
+        [Fact]
+        public async Task An_LCC_booking_CoreFares_did_not_confirm_is_refused_with_the_not_booked_prefix()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, Booking("Failed", isLcc: true));
+
+            Assert.StartsWith(CoreFaresProvider.NotBookedTicketPrefix, ErrorOf(await Ticket(LccItinerary())));
         }
 
         [Fact]

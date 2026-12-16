@@ -70,6 +70,11 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 case CoreFaresBookingPhase.Ticketed:
                     _logger.LogInformation("CoreFares ticketing: booking already ticketed; ticket order not resent. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
                     return Ticketed(current, context);
+                case CoreFaresBookingPhase.Held when current.Flight.IsLcc == true:
+                    // LCC: CoreFares tickets it itself (design doc §7i); a TicketOrder is never sent, so it is waited for.
+                    _logger.LogInformation("CoreFares ticketing: LCC booking not yet ticketed by CoreFares; answered in progress. BookingId={BookingId} SessionId={SessionId}",
+                        context.BookingId, context.SessionId);
+                    return InProgress(current);
                 case CoreFaresBookingPhase.Held:
                     return await OrderOnceAsync(current, context).ConfigureAwait(false);
                 case CoreFaresBookingPhase.NotBooked:
@@ -88,6 +93,13 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         private async Task<ApiResponseHandler> UnreadAsync(CoreFaresTicketingContext context)
         {
+            if (context.Itinerary.IsLCC)
+            {
+                // An LCC booking is ticketed by Book itself (design doc §7i): an unread booking may already hold tickets.
+                _logger.LogError("CoreFares ticketing: LCC booking not readable; amount kept, follow up. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);
+                return InProgress(null);
+            }
+
             if (await _marks.IsMarkedAsync(context.BookingId).ConfigureAwait(false) == false)
             {
                 _logger.LogWarning("CoreFares ticketing: booking not readable; ticket order not sent. BookingId={BookingId} SessionId={SessionId}", context.BookingId, context.SessionId);

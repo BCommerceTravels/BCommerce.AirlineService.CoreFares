@@ -568,8 +568,8 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         {
             string? baseUrl = null;
             providerSessionData?.SuppEndPoints?.TryGetValue(CoreFaresConstants.BaseUrlEndpointKey, out baseUrl);
-            string? userName = providerSessionData?.UserName;
-            string? password = providerSessionData?.Password;
+            string? userName = SupplierLogin.UserName(providerSessionData?.SuppConfigList, providerSessionData?.UserName);
+            string? password = SupplierLogin.Password(providerSessionData?.SuppConfigList, providerSessionData?.Password);
 
             if (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrWhiteSpace(userName) || string.IsNullOrEmpty(password))
             {

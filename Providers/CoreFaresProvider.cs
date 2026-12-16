@@ -23,7 +23,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
     /// The provider runs only for agents whose session holds a supplier row named "CoreFares"
     /// (ConfigurationHelper.FindSupplier), so it has no effect on any other supplier.
     /// </summary>
-    public class CoreFaresProvider : IFlightServiceProvider
+    public class CoreFaresProvider : IFlightServiceProvider, ICoreFaresPayNow
     {
         /// <summary>Named HttpClient the Airline API registers (gzip + <see cref="HttpClientTimeout"/> ceiling).</summary>
         public const string HttpClientName = CoreFaresConstants.HttpClientName;
@@ -278,7 +278,15 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         #region Booking (hold)
 
         internal const string PriceAgainMessage = "This CoreFares fare must be priced again before it can be booked. Please price the flight again.";
-        internal const string LccNotHeldMessage = "This CoreFares fare is a low-cost fare that CoreFares tickets at booking, so it can't be held. Online ticketing for CoreFares is not available yet.";
+        public const string LccNotHeldMessage = "This CoreFares fare is a low-cost fare that CoreFares tickets at booking, so it can't be held. Please use Pay Now to book and ticket it.";
+
+        /// <summary>
+        /// True when Validate said the fare is LCC: CoreFares then tickets it at Book, so only Pay Now books it: the Airline API
+        /// holds the money BEFORE the booking and calls <see cref="AllowTicketAtBooking"/>; Hold refuses it (design doc §7i).
+        /// False for a non-LCC fare or unknown facts.
+        /// </summary>
+        public static bool IssuesTicketAtBooking(string? transactionIdentifier) =>
+            CoreFaresValidationFacts.TryRead(transactionIdentifier)?.IsLcc == true;
         internal const string NotConfiguredMessage = "CoreFares is not set up for this agency, so the booking was not sent. Nothing was booked.";
 
         /// <summary>
@@ -289,6 +297,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// </summary>
         public async Task<ApiResponseHandler> Booking(FlightItinerary itinerary, string TransactionIdentifier, SessionData sessionData)
         {
+            IssuedTickets = null;
+            bool payNow = _ticketAtBookingAllowed;
+            _ticketAtBookingAllowed = false; // one Booking call per permission
             string sessionId = LogSessionId();
 
             var facts = CoreFaresValidationFacts.TryRead(TransactionIdentifier);
@@ -298,10 +309,19 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return NotBooked(itinerary, PriceAgainMessage);
             }
 
-            if (facts.IsLcc != false)
+            if (facts.IsLcc == null)
             {
-                _logger.LogWarning("CoreFares booking refused: LCC (or unknown) fare cannot be held. IsLcc={IsLcc} FlightOptionId={FlightOptionId} SessionId={SessionId}",
-                    facts.IsLcc, key!.FlightOptionId, sessionId);
+                _logger.LogWarning("CoreFares booking refused: Validate did not say whether the fare is LCC. FlightOptionId={FlightOptionId} SessionId={SessionId}",
+                    key!.FlightOptionId, sessionId);
+                return NotBooked(itinerary, PriceAgainMessage);
+            }
+
+            // An LCC fare is ticketed by Book itself (design doc §7i): only Pay Now books it, after holding the money and calling
+            // AllowTicketAtBooking. itinerary.IsLCC is no proof: search fills it on every path, Hold included.
+            if (facts.IsLcc == true && !payNow)
+            {
+                _logger.LogWarning("CoreFares booking refused: an LCC fare cannot be held (Pay Now only). FlightOptionId={FlightOptionId} SessionId={SessionId}",
+                    key!.FlightOptionId, sessionId);
                 return NotBooked(itinerary, LccNotHeldMessage);
             }
 
@@ -325,9 +345,36 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             return new ApiOkResponse(outcome.Verdict switch
             {
                 CoreFaresBookingVerdict.Held => CoreFaresBookingMapper.Held(itinerary, outcome.Booking!),
+                CoreFaresBookingVerdict.Issued => IssuedAtBooking(itinerary, outcome.Booking!, sessionId),
                 CoreFaresBookingVerdict.Pending => CoreFaresBookingMapper.Pending(itinerary, outcome.Booking!),
                 _ => CoreFaresBookingMapper.NotBooked(itinerary, outcome.Message)
             });
+        }
+
+        private bool _ticketAtBookingAllowed;
+
+        /// <inheritdoc />
+        public void AllowTicketAtBooking() => _ticketAtBookingAllowed = true;
+
+        /// <inheritdoc />
+        public Ticket[]? IssuedTickets { get; private set; }
+
+        /// <summary>
+        /// An LCC booking GetBooking shows Ticketed: Successful with one numbered ticket per passenger. When a passenger's number
+        /// can't be matched, it is answered pending instead (saved In Progress; the follow-up job reads GetBooking again).
+        /// </summary>
+        private BookingResponse IssuedAtBooking(FlightItinerary itinerary, CoreFaresBooking booking, string sessionId)
+        {
+            var mapping = CoreFaresTicketMapper.Map(itinerary, booking);
+            if (mapping.Tickets.Length == 0 || mapping.WithoutNumber > 0)
+            {
+                _logger.LogError("CoreFares LCC booking ticketed but ticket numbers could not be matched to every passenger. Passengers={Passengers} WithoutNumber={WithoutNumber} BookingId={BookingId} SessionId={SessionId}",
+                    mapping.Tickets.Length, mapping.WithoutNumber, booking.BookingId, sessionId);
+                return CoreFaresBookingMapper.Pending(itinerary, booking);
+            }
+
+            IssuedTickets = mapping.Tickets;
+            return CoreFaresBookingMapper.Issued(itinerary, booking);
         }
 
         private static ApiResponseHandler NotBooked(FlightItinerary? itinerary, string message) =>
@@ -421,9 +468,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return new ApiOkResponse(CoreFaresBookingMapper.PreBooked(itinerary));
             }
 
-            if (facts.IsLcc != false)
+            if (facts.IsLcc == null)
             {
-                return new ApiErrorResponse(LccNotHeldMessage);
+                return new ApiErrorResponse(PriceAgainMessage);
             }
 
             var passengers = CoreFaresPassengerMapper.Map(itinerary.Passenger, facts.BookingRequirement, facts.Ancillaries, out var problem);

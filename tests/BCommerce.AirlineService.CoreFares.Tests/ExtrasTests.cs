@@ -358,15 +358,23 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Empty(_store.Records);
         }
 
-        [Theory]
-        [InlineData(true)] // LCC
-        [InlineData(null)] // unknown: treated as LCC
-        public async Task BookSSR_refuses_an_LCC_fare_before_any_call(bool? isLcc)
+        [Fact]
+        public async Task BookSSR_refuses_a_fare_of_unknown_type_before_any_call()
         {
-            var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(), Fare(Facts(isLcc: isLcc))));
+            var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(), Fare(Facts(isLcc: null))));
 
-            Assert.Equal(CoreFaresProvider.LccNotHeldMessage, answer.Error);
+            Assert.Equal(CoreFaresProvider.PriceAgainMessage, answer.Error);
             Assert.Empty(_handler.Requests);
+        }
+
+        [Fact]
+        public async Task BookSSR_pre_books_an_LCC_fare_too()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody());
+
+            Assert.IsType<ApiOkResponse>(await Provider().BookSSR(Itinerary(), Fare(Facts(isLcc: true))));
+            Assert.Single(Calls("/Air/PreBook"));
+            Assert.True(_store.Records.ContainsKey(PreBookKey));
         }
 
         [Fact]

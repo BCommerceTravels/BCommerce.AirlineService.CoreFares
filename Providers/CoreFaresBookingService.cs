@@ -26,6 +26,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         /// <summary>Proven that nothing was booked.</summary>
         Refused,
 
+        /// <summary>An LCC fare that CoreFares ticketed at booking (design doc §7i): the PNR exists and tickets are issued.</summary>
+        Issued,
+
         /// <summary>BookSSR's PreBook answered a new price: no token is kept, so nothing can be booked.</summary>
         PriceChanged,
 
@@ -199,10 +202,16 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         {
             var latest = booking.BookingId > 0 ? await ReadOnceAsync(booking, context).ConfigureAwait(false) : booking;
             string status = latest.Flight?.Status?.Trim() ?? string.Empty;
+            bool issuesAtBooking = context.Facts.IsLcc == true;
             switch (CoreFaresBookingStatus.PhaseOf(status))
             {
+                case CoreFaresBookingPhase.Held when issuesAtBooking:
+                    // LCC: CoreFares tickets it itself; Booked is a step on the way, never a hold.
+                    return Pending(latest, context);
                 case CoreFaresBookingPhase.Held:
                     return Held(latest, context);
+                case CoreFaresBookingPhase.Ticketed when issuesAtBooking:
+                    return Issued(latest, context);
                 case CoreFaresBookingPhase.NotBooked:
                     _logger.LogWarning("CoreFares did not confirm the booking. Status={Status} BookingId={BookingId} SessionId={SessionId}",
                         status, latest.BookingId, context.SessionId);
@@ -229,6 +238,14 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             _logger.LogInformation("CoreFares booking held. BookingId={BookingId} Reference={Reference} Pnr={Pnr} TicketTimeLimit={TicketTimeLimit} SupplierPriceChange={SupplierPriceChange} SupplierTotal={SupplierTotal} SessionId={SessionId}",
                 booking.BookingId, booking.ReferenceNumber, flight.Pnr, flight.TktTimeLimit, flight.IsPriceChange, flight.TotalFare, context.SessionId);
             return new CoreFaresBookingOutcome(CoreFaresBookingVerdict.Held, string.Empty, booking);
+        }
+
+        private CoreFaresBookingOutcome Issued(CoreFaresBooking booking, CoreFaresBookingContext context)
+        {
+            RequireBookingId(booking);
+            _logger.LogInformation("CoreFares LCC booking ticketed at booking. BookingId={BookingId} Reference={Reference} Pnr={Pnr} SupplierTotal={SupplierTotal} SessionId={SessionId}",
+                booking.BookingId, booking.ReferenceNumber, booking.Flight?.Pnr, booking.Flight?.TotalFare, context.SessionId);
+            return new CoreFaresBookingOutcome(CoreFaresBookingVerdict.Issued, string.Empty, booking);
         }
 
         /// <summary>Still being confirmed: handed on with its booking id, so the API's follow-up job can read it.</summary>

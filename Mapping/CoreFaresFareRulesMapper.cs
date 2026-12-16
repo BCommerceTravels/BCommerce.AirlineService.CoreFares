@@ -53,7 +53,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 return null;
             }
 
-            var rules = texts.Count == 0 ? new List<FareRule> { WholeJourney(answer, cached) } : BySector(texts, answer.ValidatingCarrier);
+            var rules = texts.Count == 0 ? new List<FareRule> { WholeJourney(answer, cached) } : BySector(texts, answer, cached);
             if (miniRules.Count > 0)
             {
                 rules[0].FareRuleDetail = MiniRulesTable(miniRules) + rules[0].FareRuleDetail;
@@ -63,14 +63,18 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             return rules;
         }
 
-        /// <summary>One rule per city pair, in the order CoreFares lists them.</summary>
-        private static List<FareRule> BySector(List<CoreFaresRuleText> texts, string? validatingCarrier) =>
+        /// <summary>
+        /// One rule per city pair, in the order CoreFares lists them. Text with an empty city pair (seen on multi-city) is
+        /// shown on the whole-journey route, never with a blank route.
+        /// </summary>
+        private static List<FareRule> BySector(List<CoreFaresRuleText> texts, CoreFaresFareRulesResult answer, SearchResult cached) =>
             texts.GroupBy(text => SectorKey(text.CityPair))
                 .Select(sector =>
                 {
-                    var (origin, destination) = SplitCityPair(sector.First().CityPair);
+                    var whole = sector.Key.Length == 0 ? WholeJourney(answer, cached) : null;
+                    var (origin, destination) = whole == null ? SplitCityPair(sector.First().CityPair) : (whole.Origin, whole.Destination);
                     return NewRule(origin, destination,
-                        sector.Select(text => text.AirlineCode).FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? validatingCarrier,
+                        sector.Select(text => text.AirlineCode).FirstOrDefault(code => !string.IsNullOrWhiteSpace(code)) ?? answer.ValidatingCarrier,
                         RuleText(sector.ToList()));
                 })
                 .ToList();

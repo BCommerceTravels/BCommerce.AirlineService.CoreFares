@@ -16,6 +16,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
     internal static class CoreFaresTicketMapper
     {
         internal const string TicketedStatus = "Ticketed";
+        internal const string ConjunctionSeparator = "/";
 
         public static CoreFaresTicketMapping Map(FlightItinerary itinerary, CoreFaresBooking booking)
         {
@@ -25,7 +26,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             MatchByPosition(ours, theirs, matches);
 
             var tickets = ours.Select((passenger, index) => ToTicket(itinerary, passenger,
-                matches.TryGetValue(index, out var match) ? TicketNumberOf(match) : null, booking.ReferenceNumber)).ToArray();
+                matches.TryGetValue(index, out var match) ? TicketNumbersOf(match) : Array.Empty<string>(), booking.ReferenceNumber)).ToArray();
             return new CoreFaresTicketMapping(tickets, tickets.Count(t => string.IsNullOrWhiteSpace(t.TicketNumber)));
         }
 
@@ -70,7 +71,11 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             }
         }
 
-        private static Ticket ToTicket(FlightItinerary itinerary, FlightPassenger passenger, string? ticketNumber, string? reference) => new()
+        /// <summary>
+        /// The passenger's ticket: the first number is <c>TicketNumber</c>; further numbers (conjunction tickets, e.g. a long
+        /// multi-city journey) go to <c>ConjunctionNumber</c> joined with <see cref="ConjunctionSeparator"/>, so none is lost.
+        /// </summary>
+        private static Ticket ToTicket(FlightItinerary itinerary, FlightPassenger passenger, IReadOnlyList<string> ticketNumbers, string? reference) => new()
         {
             CreatedBy = itinerary.CreatedBy,
             CreatedOn = DateTime.Now,
@@ -83,13 +88,16 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             PaxType = passenger.Type,
             Price = passenger.Price,
             Status = TicketedStatus,
-            TicketNumber = ticketNumber ?? string.Empty,
+            TicketNumber = ticketNumbers.FirstOrDefault() ?? string.Empty,
+            ConjunctionNumber = string.Join(ConjunctionSeparator, ticketNumbers.Skip(1)),
             ValidatingAriline = itinerary.ValidatingAirlineCode,
             TicketAdvisory = reference?.Trim() ?? string.Empty
         };
 
-        private static string? TicketNumberOf(CoreFaresBookedPassenger passenger) =>
-            passenger.Tickets?.Select(t => t?.TicketNumber?.Trim()).FirstOrDefault(n => !string.IsNullOrEmpty(n));
+        /// <summary>The passenger's distinct ticket numbers, in CoreFares' order.</summary>
+        private static string[] TicketNumbersOf(CoreFaresBookedPassenger passenger) =>
+            passenger.Tickets?.Select(t => t?.TicketNumber?.Trim()).Where(n => !string.IsNullOrEmpty(n)).Select(n => n!).Distinct(StringComparer.Ordinal).ToArray()
+            ?? Array.Empty<string>();
 
         private static string PaxType(FlightPassenger passenger) => CoreFaresPassengerMapper.PaxTypeOf(passenger.Type);
 

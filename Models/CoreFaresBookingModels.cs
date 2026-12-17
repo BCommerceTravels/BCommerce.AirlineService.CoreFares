@@ -163,6 +163,20 @@ namespace BCommerce.AirlineService.CoreFares.Models
         /// <summary>Filled only once the booking is Ticketed.</summary>
         [JsonPropertyName("tickets")]
         public List<CoreFaresTicket>? Tickets { get; init; }
+
+        /// <summary>The paid (extra) baggage booked for this passenger, one entry per flight in segment order (no segment id).</summary>
+        [JsonPropertyName("extraBaggage")]
+        public List<CoreFaresExtraBaggage>? ExtraBaggage { get; init; }
+    }
+
+    /// <summary>One paid baggage entry of a booked passenger. <c>price</c> is not read: the amount was priced and charged before Book.</summary>
+    internal sealed class CoreFaresExtraBaggage
+    {
+        [JsonPropertyName("quantity")]
+        public decimal? Quantity { get; init; }
+
+        [JsonPropertyName("baggageUnit")]
+        public string? BaggageUnit { get; init; }
     }
 
     /// <summary>Body of <c>POST /Air/TicketOrder</c>. <c>priceChangeAcceptance</c> is never sent: a new fare is never accepted automatically.</summary>

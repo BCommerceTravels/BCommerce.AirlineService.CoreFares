@@ -489,10 +489,27 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.Equal((0, 1), (Calls(TicketOrderPath), Calls(GetBookingPath)));
         }
 
+        [Fact]
+        public async Task Without_a_CoreFares_login_nothing_is_sent_and_the_answer_is_retryable_so_held_money_stays()
+        {
+            // QGKTSZ 2026-12-17: the follow-up job's session had no login while CoreFares was still issuing the order.
+            var provider = ConfiguredProvider.Over(_handler, ticketOrderMarks: _marks);
+            provider.providerSessionData.UserName = null!;
+            provider.providerSessionData.Password = null!;
+
+            var error = ErrorOf(await provider.Ticket(Itinerary(), new Dictionary<string, string>(), string.Empty));
+
+            Assert.Equal(CoreFaresProvider.TicketNotConfiguredMessage, error);
+            Assert.Empty(_handler.Requests);
+            Assert.True(CoreFaresProvider.IsRetryableTicketRefusal(error));
+        }
+
         [Theory]
         [InlineData(CoreFaresTicketingService.NotReadMessage, true)]
         [InlineData(CoreFaresTicketingService.NotSignedInMessage, true)]
         [InlineData(CoreFaresTicketingService.NotMarkedMessage, true)]
+        [InlineData(CoreFaresProvider.TicketNotConfiguredMessage, true)]   // our settings missing: never CoreFares' word (QGKTSZ)
+        [InlineData(CoreFaresProvider.TicketMissingBookingIdMessage, false)]
         [InlineData(CoreFaresTicketingService.LccMessage, false)]
         [InlineData(CoreFaresProvider.NotBookedTicketPrefix + " (status Failed). Nothing was ticketed.", false)]
         [InlineData("", false)]

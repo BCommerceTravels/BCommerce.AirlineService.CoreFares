@@ -42,8 +42,12 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         private static readonly CoreFaresApiClient.CoreFaresOperation TicketOrderCall = new("ticket-order", CoreFaresConstants.TicketOrderPath,
             CoreFaresConstants.TicketOrderCallTimeout, CoreFaresConstants.TicketOrderRequestLogName, CoreFaresConstants.TicketOrderResponseLogName);
 
-        /// <summary>Refusals that prove nothing was ticketed but say nothing about the booking: a later call may succeed.</summary>
-        internal static readonly string[] RetryableRefusals = { NotReadMessage, NotSignedInMessage, NotMarkedMessage };
+        /// <summary>
+        /// Refusals that prove nothing was ticketed in THIS call but say nothing about the booking: a later call may succeed. "Not set
+        /// up" is our own supplier settings failing (CoreFares was never asked; QGKTSZ 2026-12-17: the follow-up's session had no login
+        /// while CoreFares was still issuing), so it never releases the money of an order that may already be at CoreFares.
+        /// </summary>
+        internal static readonly string[] RetryableRefusals = { NotReadMessage, NotSignedInMessage, NotMarkedMessage, CoreFaresProvider.TicketNotConfiguredMessage };
 
         private readonly CoreFaresApiClient _client;
         private readonly ILogger _logger;

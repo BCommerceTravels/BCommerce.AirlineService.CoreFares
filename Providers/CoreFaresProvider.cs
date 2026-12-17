@@ -70,8 +70,8 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         /// <summary>
         /// True for a <see cref="Ticket"/> refusal that proves nothing was ticketed but says nothing about the booking (it could not be
-        /// read, CoreFares could not be signed in to, the ticket order could not be recorded): the Airline API's follow-up job tries
-        /// again instead of giving the money back.
+        /// read, CoreFares could not be signed in to, the ticket order could not be recorded, or our CoreFares settings were missing):
+        /// the Airline API's follow-up job tries again instead of giving the money back.
         /// </summary>
         public static bool IsRetryableTicketRefusal(string? error) =>
             !string.IsNullOrWhiteSpace(error)

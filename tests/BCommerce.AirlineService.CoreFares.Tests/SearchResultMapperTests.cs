@@ -9,6 +9,17 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 {
     public class SearchResultMapperTests
     {
+        [Theory]
+        [InlineData("SB", "Standard Baggage")]
+        [InlineData(" sb ", "Standard Baggage")]
+        [InlineData("7 KGs", "7 KGs")]
+        [InlineData("SBX", "SBX")]
+        [InlineData("", null)]
+        [InlineData("   ", null)]
+        [InlineData(null, null)]
+        public void A_cabin_value_SB_reads_Standard_Baggage_empty_is_none_and_anything_else_is_verbatim(string? raw, string? expected)
+            => Assert.Equal(expected, CoreFaresSearchResultMapper.CabinBaggageText(raw));
+
         private static CoreFaresMappingOutcome Map(SearchRequest request, params CoreFaresFlightOption[] options) =>
             CoreFaresSearchResultMapper.Map(options, new CoreFaresMappingContext(request, "corr-1", "BHD", "USD", Airport));
 

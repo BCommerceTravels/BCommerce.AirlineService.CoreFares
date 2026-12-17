@@ -157,7 +157,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             var segment = value.Flights[0][0];
             Assert.Equal(("6E", "2487", "S", "Economy"), (segment.Airline, segment.FlightNumber, segment.BookingClass, segment.CabinClass));
-            Assert.Equal(("25 KG", "SB"), (segment.DefaultBaggage, segment.CarryOnBaggage));
+            Assert.Equal(("25 KG", "Standard Baggage"), (segment.DefaultBaggage, segment.CarryOnBaggage));
             Assert.Equal(("R", "15 KGs"), (searched.Flights[0][0].BookingClass, searched.Flights[0][0].DefaultBaggage)); // the search row is untouched
         }
 
@@ -173,6 +173,9 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
         [Theory]
         [InlineData("\"cabinBaggageInfo\":\"1PC\"", "1PC")]
+        [InlineData("\"cabinBaggageInfo\":\"SB\"", "Standard Baggage")]
+        [InlineData("\"cabinBaggageInfo\":\" sb \"", "Standard Baggage")]
+        [InlineData("\"cabinBaggageInfo\":\"  \"", "As Per Airline Policy")]
         [InlineData("\"cabinBaggageInfo\":\"\"", "As Per Airline Policy")]
         [InlineData("\"cabinBaggageInfo\":null", "As Per Airline Policy")]
         public async Task A_familys_cabin_baggage_is_its_own_or_the_airline_policy(string cabinBaggage, string expected)

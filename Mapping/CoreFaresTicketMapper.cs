@@ -178,7 +178,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         /// The passenger's fare row per flight (SegmentPTCDetail): never null, as the Airline API's booking save adds every ticket's
         /// rows (a null list made it throw, so a Ticketed booking was not saved). One row per segment, keyed like the API attaches
         /// them (segment id + origin + destination airport). The baggage is GetBooking's only (what CoreFares booked), never
-        /// search's: none booked for that flight and pax type leaves it empty (the e-ticket then shows "Airline Policy").
+        /// search's: no checked bag booked for that flight and pax type leaves it empty (the e-ticket then shows "Airline Policy"),
+        /// no hand bag shows "As Per Airline Policy", and "SB" shows Standard Baggage.
         /// CoreFares gives no fare basis, so it stays empty; no FlightKey either (FlightInfo computes it and throws without a
         /// flight number).
         /// </summary>
@@ -196,7 +197,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                     NVA = segment.Origin?.AirportCode ?? string.Empty,
                     NVB = segment.Destination?.AirportCode ?? string.Empty,
                     Baggage = CoreFaresSearchResultMapper.Trimmed(booked?.BaggageInfo) ?? string.Empty,
-                    CarryOnBaggage = CoreFaresSearchResultMapper.Trimmed(booked?.CabinBaggageInfo) ?? string.Empty
+                    CarryOnBaggage = CoreFaresSearchResultMapper.CabinBaggage(booked)
                 };
             }).ToList();
         }
@@ -217,7 +218,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             foreach (var passenger in passengers.Where(p => p != null))
             {
                 var booked = segments.Select(segment =>
-                    CoreFaresSearchResultMapper.Trimmed(BookedBaggage(baggage, PaxType(passenger), segment, segments)?.CabinBaggageInfo)).ToList();
+                    CoreFaresSearchResultMapper.CabinBaggageText(BookedBaggage(baggage, PaxType(passenger), segment, segments)?.CabinBaggageInfo)).ToList();
                 if (booked.All(cabin => cabin == null))
                 {
                     continue;

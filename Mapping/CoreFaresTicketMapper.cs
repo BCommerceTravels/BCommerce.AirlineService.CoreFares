@@ -21,15 +21,91 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         public static CoreFaresTicketMapping Map(FlightItinerary itinerary, CoreFaresBooking booking)
         {
             var ours = itinerary.Passenger ?? Array.Empty<FlightPassenger>();
-            var theirs = (booking.FlightPassengerList ?? new List<CoreFaresBookedPassenger>()).Where(p => p != null).ToList();
-            var matches = MatchByName(ours, theirs);
-            MatchByPosition(ours, theirs, matches);
+            var matches = MatchPassengers(ours, booking);
 
             var baggage = booking.Flight?.AirBaggageDetails;
             var tickets = ours.Select((passenger, index) => ToTicket(itinerary, passenger,
                 matches.TryGetValue(index, out var match) ? TicketNumbersOf(match) : Array.Empty<string>(), booking.ReferenceNumber, baggage)).ToArray();
             ApplyCabinBaggage(itinerary, ours, baggage);
+            ApplyPaidBaggage(itinerary, ours, matches);
             return new CoreFaresTicketMapping(tickets, tickets.Count(t => string.IsNullOrWhiteSpace(t.TicketNumber)));
+        }
+
+        /// <summary>Each of our passengers (by index) and the CoreFares passenger it is: same name + pax type, else same position among that pax type.</summary>
+        private static Dictionary<int, CoreFaresBookedPassenger> MatchPassengers(FlightPassenger[] ours, CoreFaresBooking booking)
+        {
+            var theirs = (booking.FlightPassengerList ?? new List<CoreFaresBookedPassenger>()).Where(p => p != null).ToList();
+            var matches = MatchByName(ours, theirs);
+            MatchByPosition(ours, theirs, matches);
+            return matches;
+        }
+
+        /// <summary>
+        /// Each passenger's paid baggage (the e-ticket's "Paid" column reads <c>BaggageCode</c>, one entry per segment, comma-separated)
+        /// takes what GetBooking booked for it (owner 2026-12-17): <c>extraBaggage</c> entry k on segment k when CoreFares gives one per
+        /// segment, a journey's entry on each of its segments when it gives one per journey; quantity 0 = none on that flight; an empty
+        /// list = none booked. No <c>extraBaggage</c> field, an unmatched passenger or any other entry count keeps the passenger page's
+        /// value. Never priced from here: the amount was priced and charged before Book.
+        /// </summary>
+        private static void ApplyPaidBaggage(FlightItinerary itinerary, FlightPassenger[] ours, Dictionary<int, CoreFaresBookedPassenger> matches)
+        {
+            var segments = SegmentsOf(itinerary);
+            if (segments.Count == 0)
+            {
+                return;
+            }
+
+            for (int index = 0; index < ours.Length; index++)
+            {
+                if (ours[index] != null && matches.TryGetValue(index, out var theirs) && PaidPerSegment(theirs.ExtraBaggage, segments) is { } paid)
+                {
+                    ours[index].BaggageCode = string.Join(",", paid);
+                }
+            }
+        }
+
+        /// <summary>The paid bag of each segment, or null when the entries can't be placed on the segments (the passenger page's value then stays).</summary>
+        internal static IReadOnlyList<string>? PaidPerSegment(List<CoreFaresExtraBaggage>? extras, IReadOnlyList<FlightInfo> segments)
+        {
+            if (extras == null)
+            {
+                return null;
+            }
+
+            if (extras.Count == 0)
+            {
+                return segments.Select(_ => string.Empty).ToList();
+            }
+
+            if (extras.Count == segments.Count)
+            {
+                return extras.Select(PaidText).ToList();
+            }
+
+            var journeys = segments.Select(s => s.Group).Distinct().ToList();
+            return extras.Count == journeys.Count
+                ? segments.Select(s => PaidText(extras[journeys.IndexOf(s.Group)])).ToList()
+                : null;
+        }
+
+        /// <summary>"5 KG" for quantity 5 in KG; empty for no entry or a zero quantity (the e-ticket shows "Nil Baggage").</summary>
+        private static string PaidText(CoreFaresExtraBaggage? extra) =>
+            extra?.Quantity is decimal quantity && quantity > 0
+                ? $"{quantity.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} {extra.BaggageUnit?.Trim().ToUpperInvariant()}".TrimEnd()
+                : string.Empty;
+
+        /// <summary>
+        /// The baggage CoreFares booked, for a held (or still-confirming) booking (owner 2026-12-17): every passenger's fare rows
+        /// (<see cref="PtcDetailsOf"/>) from the same GetBooking answer, and each passenger's hand and paid baggage set as at
+        /// ticketing (<see cref="ApplyCabinBaggage"/>, <see cref="ApplyPaidBaggage"/>). Queue Ticket saves no rows of its own, so these are what the e-ticket shows later.
+        /// </summary>
+        internal static List<SegmentPTCDetail> BookedBaggageRows(FlightItinerary itinerary, CoreFaresBooking booking)
+        {
+            var ours = (itinerary.Passenger ?? Array.Empty<FlightPassenger>()).Where(p => p != null).ToArray();
+            var baggage = booking.Flight?.AirBaggageDetails;
+            ApplyCabinBaggage(itinerary, ours, baggage);
+            ApplyPaidBaggage(itinerary, ours, MatchPassengers(ours, booking));
+            return ours.SelectMany(passenger => PtcDetailsOf(itinerary, passenger, baggage)).ToList();
         }
 
         private static Dictionary<int, CoreFaresBookedPassenger> MatchByName(FlightPassenger[] ours, List<CoreFaresBookedPassenger> theirs)

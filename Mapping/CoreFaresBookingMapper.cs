@@ -14,7 +14,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         /// <summary>
         /// A held booking: PNR = CoreFares' pnr, else the first airline PNR, else the CoreFares reference;
         /// SupplierLocatorCode = CoreFares bookingId (the handle of GetBooking, TicketOrder, Cancel);
-        /// TicketAdvisory = the CoreFares reference (CFR…); LastTicketDate = tktTimeLimit as sent.
+        /// TicketAdvisory = the CoreFares reference (CFR…); LastTicketDate = tktTimeLimit as sent; PtcDetail and each passenger's
+        /// CabinBaggage = the baggage GetBooking booked (<see cref="CoreFaresTicketMapper.BookedBaggageRows"/>), never search's.
         /// </summary>
         public static BookingResponse Held(FlightItinerary itinerary, CoreFaresBooking booking)
         {
@@ -38,7 +39,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 PNR = pnr,
                 ConfirmationNo = reference,
                 ProdType = ProductType.Flight,
-                FlightItinerary = itinerary
+                FlightItinerary = itinerary,
+                PtcDetail = CoreFaresTicketMapper.BookedBaggageRows(itinerary, booking)
             };
         }
 
@@ -66,7 +68,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 ConfirmationNo = reference,
                 Error = $"{PendingMessagePrefix} (reference {reference}). It is saved as In Progress and updated automatically; please do not book it again.",
                 ProdType = ProductType.Flight,
-                FlightItinerary = itinerary
+                FlightItinerary = itinerary,
+                PtcDetail = CoreFaresTicketMapper.BookedBaggageRows(itinerary, booking)
             };
         }
 

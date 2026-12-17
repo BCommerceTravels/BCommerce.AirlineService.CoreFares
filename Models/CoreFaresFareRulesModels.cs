@@ -52,6 +52,14 @@ namespace BCommerce.AirlineService.CoreFares.Models
         [JsonPropertyName("changeRemarks")]
         public string? ChangeRemarks { get; init; }
 
+        /// <summary>True when the cancellation is described further in the penalty rules (ATPCO category 16).</summary>
+        [JsonPropertyName("cat16InfoCancel")]
+        public bool Cat16InfoCancel { get; init; }
+
+        /// <summary>True when the change is described further in the penalty rules (ATPCO category 16).</summary>
+        [JsonPropertyName("cat16InfoChange")]
+        public bool Cat16InfoChange { get; init; }
+
         /// <summary>The doc spells it <c>paxtype</c>; reading is case-insensitive.</summary>
         [JsonPropertyName("paxtype")]
         public string? PaxType { get; init; }
@@ -60,7 +68,7 @@ namespace BCommerce.AirlineService.CoreFares.Models
         [JsonPropertyName("applicability")]
         public string? Applicability { get; init; }
 
-        /// <summary>Refund or Exchange.</summary>
+        /// <summary>Refund / Cancellation, or Exchange / Reissue (staging sends all four).</summary>
         [JsonPropertyName("type")]
         public string? Type { get; init; }
     }
@@ -80,5 +88,9 @@ namespace BCommerce.AirlineService.CoreFares.Models
 
         [JsonPropertyName("ruleDetails")]
         public string? RuleDetails { get; init; }
+
+        /// <summary>The fare's type when CoreFares names it (staging: "Published"; mostly empty), shown in the title bar.</summary>
+        [JsonPropertyName("fareType")]
+        public string? FareType { get; init; }
     }
 }

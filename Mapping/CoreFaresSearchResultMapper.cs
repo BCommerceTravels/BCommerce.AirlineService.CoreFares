@@ -329,9 +329,18 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>Adult allowance for the leg's city pair, else for the journey pair, else the first adult entry.</summary>
-        /// <summary>The supplier's cabin allowance ("1PC", "7 KG"), or the airline-policy text when CoreFares sends none.</summary>
+        /// <summary>The supplier's cabin allowance as shown ("1PC", "7 KG", "SB" as Standard Baggage), or the airline-policy text when CoreFares sends none.</summary>
         internal static string CabinBaggage(CoreFaresBaggage? allowance) =>
-            Trimmed(allowance?.CabinBaggageInfo) ?? CoreFaresConstants.AirlinePolicyCabinBaggage;
+            CabinBaggageText(allowance?.CabinBaggageInfo) ?? CoreFaresConstants.AirlinePolicyCabinBaggage;
+
+        /// <summary>A CoreFares cabin value as shown: "SB" (any case) is Standard Baggage, empty is none (null), anything else verbatim.</summary>
+        internal static string? CabinBaggageText(string? cabinBaggageInfo)
+        {
+            var cabin = Trimmed(cabinBaggageInfo);
+            return string.Equals(cabin, CoreFaresConstants.StandardCabinBaggageCode, StringComparison.OrdinalIgnoreCase)
+                ? CoreFaresConstants.StandardCabinBaggage
+                : cabin;
+        }
 
         internal static CoreFaresBaggage? FindAdultBaggage(List<CoreFaresBaggage>? baggage, string segmentPair, string journeyPair)
         {

@@ -81,14 +81,25 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public void No_baggage_booked_stores_empty_rows_and_leaves_the_passenger_page_hand_bag_unchanged()
+        public void A_hand_bag_booked_as_SB_is_stored_and_shown_as_Standard_Baggage()
+        {
+            var itinerary = DelJaiBlr(Pax(1, cabin: "7 Kg,8 Kg"));
+
+            var rows = CoreFaresBookingMapper.Held(itinerary, GetBooking("Booked", ("ADT", "DELJAI", "25KG", "SB"), ("ADT", "JAIBLR", "25KG", "7KG"))).PtcDetail;
+
+            Assert.Equal(new[] { "Standard Baggage", "7KG" }, rows.Select(r => r.CarryOnBaggage));
+            Assert.Equal("Standard Baggage,7KG", itinerary.Passenger[0].CabinBaggage);
+        }
+
+        [Fact]
+        public void No_baggage_booked_stores_no_checked_bag_the_airline_policy_hand_bag_and_leaves_the_passenger_page_hand_bag_unchanged()
         {
             var itinerary = DelJaiBlr(Pax(1, cabin: "10 Kg"));
 
             var rows = CoreFaresBookingMapper.Held(itinerary, GetBooking("Booked")).PtcDetail;
 
             Assert.Equal(2, rows.Count);
-            Assert.All(rows, r => Assert.Equal(("", ""), (r.Baggage, r.CarryOnBaggage)));
+            Assert.All(rows, r => Assert.Equal(("", "As Per Airline Policy"), (r.Baggage, r.CarryOnBaggage)));
             Assert.Equal("10 Kg", itinerary.Passenger[0].CabinBaggage);
         }
 

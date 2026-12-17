@@ -126,6 +126,11 @@ namespace BCommerce.AirlineService.CoreFares.Common
         /// <summary>Cabin baggage shown when CoreFares sends none: the platform's wording for "the airline decides".</summary>
         internal const string AirlinePolicyCabinBaggage = "As Per Airline Policy";
 
+        /// <summary>CoreFares' <c>cabinBaggageInfo</c> code for a standard hand bag, and the text shown for it (owner 2026-12-17).</summary>
+        internal const string StandardCabinBaggageCode = "SB";
+
+        internal const string StandardCabinBaggage = "Standard Baggage";
+
         /// <summary>Prefix of <c>SearchResult.JourneySellKey</c> for results built by this package.</summary>
         internal const string JourneyKeyPrefix = "CoreFares";
 

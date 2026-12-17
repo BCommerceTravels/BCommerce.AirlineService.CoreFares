@@ -580,10 +580,10 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
 
-            Assert.Equal(new[] { (0, "XNB", "AUH", "35 KG", "SB"), (1, "AUH", "BOM", "30 KG", "7 KG") },
+            Assert.Equal(new[] { (0, "XNB", "AUH", "35 KG", "Standard Baggage"), (1, "AUH", "BOM", "30 KG", "7 KG") },
                 rows.Select(r => (r.SegmentId, r.NVA, r.NVB, r.Baggage, r.CarryOnBaggage)));
             Assert.All(rows, r => Assert.Equal(("ADT", ""), (r.PaxType, r.FareBasis)));
-            Assert.Equal("SB,7 KG", itinerary.Passenger[0].CabinBaggage);
+            Assert.Equal("Standard Baggage,7 KG", itinerary.Passenger[0].CabinBaggage);
         }
 
         [Fact]
@@ -606,7 +606,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             var rows = Assert.Single(Answer(await Ticket(itinerary)).Tickets).PtcDetail;
 
-            Assert.All(rows, r => Assert.Equal(("", ""), (r.Baggage, r.CarryOnBaggage)));
+            Assert.All(rows, r => Assert.Equal(("", "As Per Airline Policy"), (r.Baggage, r.CarryOnBaggage)));
             Assert.Equal("10 Kg / 1PC", itinerary.Passenger[0].CabinBaggage);
         }
 
@@ -619,7 +619,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             await Ticket(itinerary);
 
-            Assert.Equal("SB,8 Kg", itinerary.Passenger[0].CabinBaggage);
+            Assert.Equal("Standard Baggage,8 Kg", itinerary.Passenger[0].CabinBaggage);
         }
 
         [Theory]

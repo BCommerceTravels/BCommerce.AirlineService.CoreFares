@@ -48,7 +48,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         List<CoreFaresBookPassenger> Passengers, string SessionId, string? ConfirmToken = null);
 
     /// <param name="Stop">Why ConfirmBook must not follow (refused, no token, new price); null when <paramref name="ConfirmToken"/> is set.</param>
-    internal sealed record CoreFaresPreBookOutcome(CoreFaresBookingOutcome? Stop, string? ConfirmToken);
+    /// <param name="NewFareTotal">With a <c>PriceChanged</c> stop: PreBook's new fare total (supplier currency) that the Airline API
+    /// spreads over the base fares (§7j, no new supplier call); null when it cannot be known safely (extras were sent, or no updated total).</param>
+    internal sealed record CoreFaresPreBookOutcome(CoreFaresBookingOutcome? Stop, string? ConfirmToken, decimal? NewFareTotal = null);
 
     /// <summary>
     /// A CoreFares hold: <c>Book</c>; or, when Validate said <c>isPreBook</c>, <c>ConfirmBook</c> with the token BookSSR's
@@ -167,11 +169,20 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             if (IsNewPrice(preBook, context.Facts.TotalFare, extras))
             {
                 return new CoreFaresPreBookOutcome(new CoreFaresBookingOutcome(CoreFaresBookingVerdict.PriceChanged,
-                    $"Validate total {context.Facts.TotalFare}, extras {extras}, PreBook total {preBook.UpdatedTotalFare} (supplier currency)"), null);
+                    $"Validate total {context.Facts.TotalFare}, extras {extras}, PreBook total {preBook.UpdatedTotalFare} (supplier currency)"), null,
+                    NewFareTotal(preBook, extras));
             }
 
             return new CoreFaresPreBookOutcome(null, preBook.ConfirmToken);
         }
+
+        /// <summary>
+        /// The new fare total spread over the base fares (§7j): PreBook's updated total, only when no extras were sent. Whether
+        /// updatedTotalFare includes the extras is not documented, and guessing wrong would undercharge by the extras, so with
+        /// extras it stays null and the price change is refused as before.
+        /// </summary>
+        private static decimal? NewFareTotal(CoreFaresPreBookResult preBook, decimal extras) =>
+            extras == 0m && preBook.UpdatedTotalFare is > 0m ? preBook.UpdatedTotalFare : null;
 
         /// <summary>Validate's price of the extras the passengers chose (supplier currency).</summary>
         private static decimal ExtrasTotal(CoreFaresBookingContext context) =>

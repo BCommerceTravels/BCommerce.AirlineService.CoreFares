@@ -105,6 +105,18 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             FlightItinerary = itinerary
         };
 
+        /// <summary>
+        /// BookSSR's PreBook reported a new price and nothing was kept for the booking (doc §7j): the Airline API prices the new fare
+        /// and asks the agent. An API that does not know §7j shows <paramref name="message"/> as the error, as before.
+        /// </summary>
+        public static BookingResponse PriceChanged(FlightItinerary itinerary, string message) => new()
+        {
+            Status = BookingResponseStatus.PriceChanged,
+            Error = message,
+            ProdType = ProductType.Flight,
+            FlightItinerary = itinerary
+        };
+
         /// <summary>Proven that nothing was booked; <paramref name="message"/> is what the agent sees.</summary>
         public static BookingResponse NotBooked(FlightItinerary? itinerary, string message) => new()
         {

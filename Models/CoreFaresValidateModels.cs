@@ -145,6 +145,17 @@ namespace BCommerce.AirlineService.CoreFares.Models
             }
         }
 
+        /// <summary>
+        /// The stored facts with another <c>totalFare</c> (a PreBook price change spread over the fare, doc §7j), every other fact as
+        /// stored, so the next PreBook is compared with the new total.
+        /// </summary>
+        public static string WithTotalFare(string stored, decimal totalFare)
+        {
+            var facts = System.Text.Json.Nodes.JsonNode.Parse(stored)!.AsObject();
+            facts["totalFare"] = totalFare;
+            return facts.ToJsonString(Providers.CoreFaresApiClient.JsonOptions);
+        }
+
         public static CoreFaresValidationFacts From(CoreFaresValidateResult result, string journeyKey) => new()
         {
             JourneyKey = journeyKey,

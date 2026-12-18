@@ -14,6 +14,12 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         public string ConfirmToken { get; set; } = string.Empty;
 
         public string PassengersFingerprint { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Only on a price-change record (design doc §7j): PreBook's new fare total in the supplier currency, which the Airline API
+        /// spreads over the passengers' base fares (ApplyPreBookPriceChangeAsync). Null on a token record.
+        /// </summary>
+        public decimal? NewFareTotal { get; set; }
     }
 
     /// <summary>Where a PreBook's confirm token waits for the booking (between the BookSSR and FlightBook requests).</summary>

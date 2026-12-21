@@ -87,10 +87,51 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.False(_store.Records.ContainsKey(TokenKey)); // no token: ConfirmBook can't follow this PreBook
         }
 
+        /// <summary>PreBook's answer as live staging sends it (2026-12-21): the total under "totalFare", extras included.</summary>
+        private static string LiveBody(decimal totalFare, bool isPriceChange) =>
+            "{\"statusCode\":200,\"message\":\"POST Request successful.\",\"result\":{\"confirmToken\":\"tok-1\",\"totalFare\":" +
+            totalFare.ToString(CultureInfo.InvariantCulture) + ",\"isPriceChange\":" + (isPriceChange ? "true" : "false") + "}}";
+
         [Fact]
-        public async Task A_new_price_with_extras_is_refused_as_before_because_the_extras_share_is_unknown()
+        public async Task A_new_price_with_extras_keeps_the_total_less_the_extras_because_PreBook_includes_them()
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(1300m, isPriceChange: true));
+            LoggedIn().Enqueue(HttpStatusCode.OK, LiveBody(1202.74m, isPriceChange: true)); // 341.71 + 861 extras + 0.03
+
+            var answer = Assert.IsType<ApiOkResponse>(await Provider().BookSSR(Itinerary(Bag20), Fare()));
+
+            Assert.Equal(BookingResponseStatus.PriceChanged, Assert.IsType<BookingResponse>(answer.Result).Status);
+            Assert.Equal(341.74m, _store.Records[PriceChangeKey].NewFareTotal); // the extras keep their own price
+            Assert.False(_store.Records.ContainsKey(TokenKey));
+        }
+
+        [Fact]
+        public async Task The_live_totalFare_field_is_read_as_PreBooks_total()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, LiveBody(351.71m, isPriceChange: true));
+
+            Assert.IsType<ApiOkResponse>(await Provider().BookSSR(Itinerary(), Fare()));
+
+            Assert.Equal(351.71m, _store.Records[PriceChangeKey].NewFareTotal);
+        }
+
+        [Theory]
+        [InlineData(1202.71)] // fare + extras: the live shape
+        [InlineData(341.71)] // fare alone
+        public async Task IsPriceChange_with_a_total_that_matches_our_fare_is_not_a_price_change(double total)
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, LiveBody((decimal)total, isPriceChange: true));
+
+            var answer = Assert.IsType<ApiOkResponse>(await Provider().BookSSR(Itinerary(Bag20), Fare()));
+
+            Assert.Equal(BookingResponseStatus.Successful, Assert.IsType<BookingResponse>(answer.Result).Status);
+            Assert.Equal("tok-1", _store.Records[TokenKey].ConfirmToken);
+            Assert.False(_store.Records.ContainsKey(PriceChangeKey));
+        }
+
+        [Fact]
+        public async Task A_total_not_above_the_extras_is_refused()
+        {
+            LoggedIn().Enqueue(HttpStatusCode.OK, LiveBody(800m, isPriceChange: true)); // extras alone are 861
 
             var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(Bag20), Fare()));
 
@@ -132,7 +173,8 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Currency = "BHD",
             TransactionIdentifier = JsonSerializer.Serialize(new CoreFaresValidationFacts
             {
-                JourneyKey = Key.Format(), IsPreBook = true, IsLcc = false, TotalFare = 335.00m, BrandName = "VALUE"
+                JourneyKey = Key.Format(), IsPreBook = true, IsLcc = false, TotalFare = 335.00m, BrandName = "VALUE",
+                Ancillaries = new List<CoreFaresAncillary> { new() { ProductCode = Bag20, ProductName = "OutBoundBaggage", Price = 861m, SegmentIndex = -1 } }
             }, CoreFaresApiClient.JsonOptions),
             FareBreakdown = new[]
             {
@@ -199,6 +241,27 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             var second = Assert.IsType<BookingResponse>(Assert.IsType<ApiOkResponse>(await provider.BookSSR(itinerary, fare)).Result);
 
             Assert.Equal((BookingResponseStatus.PriceChanged, BookingResponseStatus.Successful), (first.Status, second.Status));
+            Assert.Equal("tok-1", _store.Records[TokenKey].ConfirmToken);
+        }
+
+        /// <summary>
+        /// The live case (KT, 2026-12-21): baggage chosen, PreBook answers totalFare = fare + extras + 0.03 with isPriceChange, and
+        /// the second PreBook still says isPriceChange; its total matches the new fare + extras, so the token is kept.
+        /// </summary>
+        [Fact]
+        public async Task With_extras_the_second_PreBook_still_flagged_keeps_the_token_when_its_total_matches()
+        {
+            var fare = SessionFare(); // 335.00 AED
+            var itinerary = Itinerary(Bag20); // + 861 extras
+            LoggedIn().Enqueue(HttpStatusCode.OK, LiveBody(1196.03m, isPriceChange: true)).Enqueue(HttpStatusCode.OK, LiveBody(1196.03m, isPriceChange: true));
+            var provider = Provider();
+
+            var first = Assert.IsType<BookingResponse>(Assert.IsType<ApiOkResponse>(await provider.BookSSR(itinerary, fare)).Result);
+            Assert.True(await provider.ApplyPreBookPriceChangeAsync(fare));
+            var second = Assert.IsType<BookingResponse>(Assert.IsType<ApiOkResponse>(await provider.BookSSR(itinerary, fare)).Result);
+
+            Assert.Equal((BookingResponseStatus.PriceChanged, BookingResponseStatus.Successful), (first.Status, second.Status));
+            Assert.Equal(335.03m, fare.Price.SupplierPrice); // only the 0.03 went into the base fares
             Assert.Equal("tok-1", _store.Records[TokenKey].ConfirmToken);
         }
 

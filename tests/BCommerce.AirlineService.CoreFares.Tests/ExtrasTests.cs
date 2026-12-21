@@ -309,12 +309,16 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.True(_store.Records.ContainsKey(PreBookKey));
         }
 
+        // A new price that cannot be taken into the fare (§7j): a total not above the extras (861), or isPriceChange without a total.
         [Theory]
-        [InlineData(400.00, false)] // a different total
-        [InlineData(341.71, true)] // CoreFares says the price changed
-        public async Task BookSSR_stops_on_a_new_price_and_keeps_nothing(decimal updatedTotal, bool isPriceChange)
+        [InlineData(400.00, false)]
+        [InlineData(null, true)]
+        public async Task BookSSR_stops_on_a_new_price_it_cannot_take_and_keeps_nothing(double? total, bool isPriceChange)
         {
-            LoggedIn().Enqueue(HttpStatusCode.OK, PreBookBody(updatedTotal: updatedTotal, isPriceChange: isPriceChange));
+            string body = total is { } amount
+                ? PreBookBody(updatedTotal: (decimal)amount, isPriceChange: isPriceChange)
+                : "{\"statusCode\":200,\"result\":{\"confirmToken\":\"tok-1\",\"isPriceChange\":" + (isPriceChange ? "true" : "false") + "}}";
+            LoggedIn().Enqueue(HttpStatusCode.OK, body);
 
             var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(Pax(Bag20)), Fare(Facts())));
 

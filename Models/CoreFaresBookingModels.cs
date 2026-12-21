@@ -97,11 +97,20 @@ namespace BCommerce.AirlineService.CoreFares.Models
         [JsonPropertyName("confirmToken")]
         public string? ConfirmToken { get; init; }
 
+        /// <summary>The documented name of PreBook's total; live staging sends <see cref="TotalFare"/> instead (2026-12-21).</summary>
         [JsonPropertyName("updatedTotalFare")]
         public decimal? UpdatedTotalFare { get; init; }
 
+        /// <summary>PreBook's total as live staging sends it, extras included (design doc §7j).</summary>
+        [JsonPropertyName("totalFare")]
+        public decimal? TotalFare { get; init; }
+
         [JsonPropertyName("isPriceChange")]
         public bool IsPriceChange { get; init; }
+
+        /// <summary>The total PreBook priced (supplier currency, extras included), under either name; null when not sent.</summary>
+        [JsonIgnore]
+        public decimal? ReportedTotal => TotalFare ?? UpdatedTotalFare;
     }
 
     /// <summary>

@@ -69,6 +69,15 @@ namespace BCommerce.AirlineService.CoreFares.Common
         /// <summary>Redis key prefix of a waiting PreBook token: <c>{prefix}:{sessionId}:{searchIdentifier}:{flightOptionId}</c>.</summary>
         internal const string PreBookKeyPrefix = "CoreFaresPreBook";
 
+        /// <summary>
+        /// Redis key prefix of a PreBook price change waiting for the Airline API to apply it to the session fare (design doc §7j):
+        /// <c>{prefix}:{sessionId}:{searchIdentifier}:{flightOptionId}</c>. Same lifetime as the token.
+        /// </summary>
+        internal const string PreBookPriceChangeKeyPrefix = "CoreFaresPreBookPriceChange";
+
+        /// <summary>The smallest share of a PreBook price difference given to one passenger's base fare (two decimals).</summary>
+        internal const decimal PriceSpreadUnit = 0.01m;
+
         /// <summary>A <c>segmentIndex</c> of -1: the extra is not tied to one segment (PerItinerary / PerBooking).</summary>
         internal const int WholeDirectionSegmentIndex = -1;
 

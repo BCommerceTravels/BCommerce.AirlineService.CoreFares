@@ -23,7 +23,7 @@ namespace BCommerce.AirlineService.CoreFares.Providers
     /// The provider runs only for agents whose session holds a supplier row named "CoreFares"
     /// (ConfigurationHelper.FindSupplier), so it has no effect on any other supplier.
     /// </summary>
-    public class CoreFaresProvider : IFlightServiceProvider, ICoreFaresPayNow
+    public class CoreFaresProvider : IFlightServiceProvider, ICoreFaresPayNow, ICoreFaresPreBookPriceChange
     {
         /// <summary>Named HttpClient the Airline API registers (gzip + <see cref="HttpClientTimeout"/> ceiling).</summary>
         public const string HttpClientName = CoreFaresConstants.HttpClientName;
@@ -415,6 +415,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
         private static string PreBookKey(string sessionId, CoreFaresJourneyKey key) =>
             $"{CoreFaresConstants.PreBookKeyPrefix}:{sessionId}:{key.SearchIdentifier}:{key.FlightOptionId}";
 
+        private static string PreBookPriceChangeKey(string sessionId, CoreFaresJourneyKey key) =>
+            $"{CoreFaresConstants.PreBookPriceChangeKeyPrefix}:{sessionId}:{key.SearchIdentifier}:{key.FlightOptionId}";
+
         #endregion
 
         #region Extras (baggage) and BookSSR (PreBook)
@@ -493,8 +496,13 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             if (preBook.Stop != null)
             {
                 bool priceChanged = preBook.Stop.Verdict == CoreFaresBookingVerdict.PriceChanged;
-                _logger.LogWarning("CoreFares BookSSR stopped at pre-book. Verdict={Verdict} Detail={Detail} FlightOptionId={FlightOptionId} SessionId={SessionId}",
-                    preBook.Stop.Verdict, preBook.Stop.Message, key.FlightOptionId, sessionId);
+                _logger.LogWarning("CoreFares BookSSR stopped at pre-book. Verdict={Verdict} Detail={Detail} NewFareTotal={NewFareTotal} FlightOptionId={FlightOptionId} SessionId={SessionId}",
+                    preBook.Stop.Verdict, preBook.Stop.Message, preBook.NewFareTotal, key.FlightOptionId, sessionId);
+                if (priceChanged && await KeepPriceChangeAsync(preBook.NewFareTotal, key, sessionId).ConfigureAwait(false))
+                {
+                    return new ApiOkResponse(CoreFaresBookingMapper.PriceChanged(itinerary, PreBookPriceChangedMessage));
+                }
+
                 return new ApiErrorResponse(priceChanged ? PreBookPriceChangedMessage : preBook.Stop.Message);
             }
 
@@ -507,6 +515,51 @@ namespace BCommerce.AirlineService.CoreFares.Providers
             _logger.LogInformation("CoreFares BookSSR pre-booked. FlightOptionId={FlightOptionId} Extras={Extras} SessionId={SessionId}",
                 key.FlightOptionId, passengers.Sum(p => p.Ancillaries?.Count ?? 0), sessionId);
             return new ApiOkResponse(CoreFaresBookingMapper.PreBooked(itinerary));
+        }
+
+        /// <inheritdoc />
+        public async Task<bool> ApplyPreBookPriceChangeAsync(SearchResult fare)
+        {
+            string sessionId = LogSessionId();
+            var facts = CoreFaresValidationFacts.TryRead(fare?.TransactionIdentifier);
+            if (fare == null || facts == null || string.IsNullOrWhiteSpace(sessionId) || !CoreFaresJourneyKey.TryParse(facts.JourneyKey, out var key))
+            {
+                _logger.LogWarning("CoreFares pre-book price change not applied: no Validate facts or session for this fare. SessionId={SessionId}", sessionId);
+                return false;
+            }
+
+            var record = await _preBookStore.ClaimAsync(PreBookPriceChangeKey(sessionId, key!)).ConfigureAwait(false);
+            if (record?.NewFareTotal is not { } newFareTotal)
+            {
+                _logger.LogWarning("CoreFares pre-book price change not applied: no new total waiting. FlightOptionId={FlightOptionId} SessionId={SessionId}", key!.FlightOptionId, sessionId);
+                return false;
+            }
+
+            if (!CoreFaresPriceChangeSpread.TryApply(fare, facts.TotalFare, newFareTotal, out var reason))
+            {
+                _logger.LogWarning("CoreFares pre-book price change not applied. Reason={Reason} FlightOptionId={FlightOptionId} SessionId={SessionId}", reason, key!.FlightOptionId, sessionId);
+                return false;
+            }
+
+            fare.TransactionIdentifier = CoreFaresValidationFacts.WithTotalFare(fare.TransactionIdentifier!, newFareTotal);
+            _logger.LogInformation("CoreFares pre-book price change spread over the base fares. ConfirmedTotal={ConfirmedTotal} NewTotal={NewTotal} FlightOptionId={FlightOptionId} SessionId={SessionId}",
+                facts.TotalFare, newFareTotal, key!.FlightOptionId, sessionId);
+            return true;
+        }
+
+        /// <summary>
+        /// Keeps PreBook's new fare total until the Airline API applies it (doc §7j). False when there is none to keep (extras were sent, or
+        /// PreBook gave no total) or it could not be stored: the price change is then refused as before ("search again").
+        /// </summary>
+        private async Task<bool> KeepPriceChangeAsync(decimal? newFareTotal, CoreFaresJourneyKey key, string sessionId)
+        {
+            if (newFareTotal == null)
+            {
+                return false;
+            }
+
+            var record = new CoreFaresPreBookRecord { NewFareTotal = newFareTotal };
+            return await _preBookStore.SaveAsync(PreBookPriceChangeKey(sessionId, key), record).ConfigureAwait(false);
         }
 
         #endregion

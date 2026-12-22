@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using BCommerce.AirlineService.CoreFares.Common;
 using BCommerce.AirlineService.CoreFares.Mapping;
 using BCommerce.AirlineService.CoreFares.Models;
@@ -156,7 +156,9 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 // ConfirmBook is never sent after an unanswered or refused PreBook, so no booking is completed.
                 _logger.LogWarning("CoreFares pre-book not answered; confirm-book not sent. Kind={Kind} StatusCode={StatusCode} SessionId={SessionId}",
                     call.Kind, (int?)call.Status, context.SessionId);
-                return new CoreFaresPreBookOutcome(Refused(NoConfirmTokenMessage), null);
+                // A refusal carries CoreFares' own reason (e.g. "Flight no longer available."), which the agent is shown.
+                string? reason = call.Kind is CoreFaresCallKind.Refused ? ReadErrorText(call.Body) : null;
+                return new CoreFaresPreBookOutcome(Refused(NotConfirmedMessage(reason)), null);
             }
 
             var preBook = ReadResult<CoreFaresPreBookResult>(call.Body);
@@ -356,6 +358,10 @@ namespace BCommerce.AirlineService.CoreFares.Providers
                 return null; // a non-JSON refusal body: the HTTP status still proves the refusal
             }
         }
+
+        /// <summary><see cref="NoConfirmTokenMessage"/>, with CoreFares' own reason when it gave one.</summary>
+        internal static string NotConfirmedMessage(string? supplierReason) =>
+            $"CoreFares did not confirm this fare for booking{SupplierText(supplierReason?.TrimEnd('.', ' '))}. Nothing was booked. Please search again.";
 
         internal static string SupplierText(string? text)
         {

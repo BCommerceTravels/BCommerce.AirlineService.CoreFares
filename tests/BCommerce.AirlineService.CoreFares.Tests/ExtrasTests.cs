@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using BCommerce.AirlineService.CoreFares.Mapping;
@@ -330,7 +330,6 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         [Theory]
         [InlineData(HttpStatusCode.OK, "{\"statusCode\":200,\"result\":{\"confirmToken\":null}}")]
         [InlineData(HttpStatusCode.OK, "not json")]
-        [InlineData(HttpStatusCode.BadRequest, "{\"message\":\"bad\"}")]
         [InlineData(HttpStatusCode.InternalServerError, "oops")]
         public async Task BookSSR_without_a_confirm_token_keeps_nothing(HttpStatusCode status, string body)
         {
@@ -340,6 +339,22 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 
             Assert.Equal(CoreFaresBookingService.NoConfirmTokenMessage, answer.Error);
             Assert.Empty(_store.Records);
+        }
+
+        // CoreFares' own reason for refusing PreBook reaches the agent (live staging, KT 2026-12-21: 422 "Flight no longer available.").
+        [Theory]
+        [InlineData((HttpStatusCode)422, "{\"message\":\"Flight no longer available.\"}", "CoreFares did not confirm this fare for booking: Flight no longer available. Nothing was booked. Please search again.")]
+        [InlineData(HttpStatusCode.BadRequest, "{\"message\":\"bad\"}", "CoreFares did not confirm this fare for booking: bad. Nothing was booked. Please search again.")]
+        [InlineData(HttpStatusCode.BadRequest, "not json", CoreFaresBookingService.NoConfirmTokenMessage)]
+        public async Task BookSSR_refused_by_CoreFares_shows_its_reason_and_keeps_nothing(HttpStatusCode status, string body, string expected)
+        {
+            LoggedIn().Enqueue(status, body);
+
+            var answer = Assert.IsType<ApiErrorResponse>(await Provider().BookSSR(Itinerary(), Fare(Facts())));
+
+            Assert.Equal(expected, answer.Error);
+            Assert.Empty(_store.Records);
+            Assert.Empty(Calls("/Air/ConfirmBook"));
         }
 
         [Fact]

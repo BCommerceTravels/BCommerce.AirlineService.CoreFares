@@ -205,7 +205,9 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.NotEmpty(segments);
             Assert.All(segments, segment => Assert.Equal(
                 ("ECO FLEX", "ECO FLEX includes:\n\n• PRE RESERVED SEAT ASSIGNMENT\n• CHANGEABLE TICKET\n• FREE CHECKED BAGGAGE ALLOWANCE\n"),
-                (segment.SegmentFareType, segment.MarketingAgent)));
+                (segment.SegmentFareType, segment.UapiSegmentRefKey)));
+            // The features are in UapiSegmentRefKey only; MarketingAgent stays empty (owner 2026-12-24).
+            Assert.All(segments, segment => Assert.Null(segment.MarketingAgent));
             Assert.Equal("ECO FLEX", tier.FareType);
             Assert.All(Searched().Flights.SelectMany(g => g), s => Assert.Null(s.MarketingAgent)); // search rows carry no features
         }
@@ -226,7 +228,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         {
             var segment = OnlyTier(Family(334, "Publish", 3000m, bookingClass: "U")).Flights[0][0];
 
-            Assert.Equal(("Publish", (string?)null), (segment.SegmentFareType, segment.MarketingAgent));
+            Assert.Equal(("Publish", (string?)null, (string?)null), (segment.SegmentFareType, segment.MarketingAgent, segment.UapiSegmentRefKey));
         }
 
         [Fact]
@@ -235,7 +237,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             var segment = OnlyTier(Family(336, "ECO | PLUS", 3000m, bookingClass: "U", features: new[] { "MEAL" })).Flights[0][0];
 
             Assert.Equal("ECO / PLUS", segment.SegmentFareType);
-            Assert.StartsWith("ECO | PLUS includes:", segment.MarketingAgent);
+            Assert.StartsWith("ECO | PLUS includes:", segment.UapiSegmentRefKey);
         }
 
         [Fact]
@@ -243,7 +245,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         {
             var segment = OnlyTier(Family(300300, null, 3200m, bookingClass: "U")).Flights[0][0];
 
-            Assert.Equal(("Brand 300300", (string?)null), (segment.SegmentFareType, segment.MarketingAgent));
+            Assert.Equal(("Brand 300300", (string?)null, (string?)null), (segment.SegmentFareType, segment.MarketingAgent, segment.UapiSegmentRefKey));
         }
 
         [Fact]

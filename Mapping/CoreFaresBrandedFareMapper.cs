@@ -138,8 +138,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
         /// <summary>
         /// The searched flights (a copy) with, on every segment, the family's booking / cabin class, its adult baggage, its
-        /// brand name (<c>SegmentFareType</c>: the fare type the web shows) and its included features (<c>MarketingAgent</c>:
-        /// the web's fare-details popup).
+        /// brand name (<c>SegmentFareType</c>: the fare type the web shows) and its included features in <c>UapiSegmentRefKey</c>
+        /// (the web's fare-details popup); <c>MarketingAgent</c> stays empty (owner 2026-12-24).
         /// </summary>
         private static FlightInfo[][] FamilyFlights(FlightInfo[][]? searched, CoreFaresFareFamily family, string brandName)
         {
@@ -153,7 +153,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                 foreach (var segment in group)
                 {
                     segment.SegmentFareType = segmentFareType;
-                    segment.MarketingAgent = features;
+                    segment.MarketingAgent = null;
+                    segment.UapiSegmentRefKey = features;
                     segment.BookingClass = CoreFaresSearchResultMapper.Trimmed(family.BookingClass) ?? segment.BookingClass;
                     segment.CabinClass = CoreFaresSearchResultMapper.Trimmed(family.CabinClass) ?? segment.CabinClass;
                     var allowance = CoreFaresSearchResultMapper.FindAdultBaggage(family.Baggage,

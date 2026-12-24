@@ -53,7 +53,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
         }
 
         /// <summary>
-        /// A fare family's brand name (<c>SegmentFareType</c>) and included features (<c>MarketingAgent</c>) stay on the
+        /// A fare family's brand name (<c>SegmentFareType</c>) and included features (<c>UapiSegmentRefKey</c>; <c>MarketingAgent</c>
+        /// on a tier cached before 2026-12-24) stay on the
         /// segment at the same group / segment position: Validate rebuilds the segments without them.
         /// </summary>
         private static void KeepBrandOnSegments(FlightInfo[][]? repriced, FlightInfo[][]? cached)
@@ -83,6 +84,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
 
             repriced.SegmentFareType = string.IsNullOrWhiteSpace(cached.SegmentFareType) ? repriced.SegmentFareType : cached.SegmentFareType;
             repriced.MarketingAgent = string.IsNullOrWhiteSpace(cached.MarketingAgent) ? repriced.MarketingAgent : cached.MarketingAgent;
+            repriced.UapiSegmentRefKey = string.IsNullOrWhiteSpace(cached.UapiSegmentRefKey) ? repriced.UapiSegmentRefKey : cached.UapiSegmentRefKey;
         }
     }
 }

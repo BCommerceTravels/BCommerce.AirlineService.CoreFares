@@ -625,6 +625,81 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         #endregion
 
+        #region Import PNR (GetBooking)
+
+        internal const string ImportNeedsBookingIdMessage = "Enter the CoreFares booking id (a number) to import a CoreFares booking.";
+        internal const string ImportNotConfiguredMessage = "CoreFares is not set up for this agency, so the booking can't be imported.";
+        internal const string ImportNotSignedInMessage = "Could not sign in to CoreFares, so the booking can't be imported. Please try again.";
+        internal const string ImportNotReadMessage = "The booking could not be read from CoreFares. Please check the booking id and try again.";
+
+        /// <summary>
+        /// Import PNR (design doc §7k): ONE GetBooking of the CoreFares booking id the Airline API passes as <paramref name="pnr"/>
+        /// (read-only; nothing is changed at CoreFares). Answers [itinerary, tickets, null, fare rows] for a Ticketed booking with a
+        /// number for every passenger; otherwise [exception], whose message the Import PNR screen shows. No raw answer is handed
+        /// back (index 2 is null), so the import cache holds no copy of CoreFares' passenger data.
+        /// </summary>
+        public async Task<List<object>> RetrieveItineraryForImport(string pnr)
+        {
+            string sessionId = LogSessionId();
+            if (!TryReadBookingId(pnr, out long bookingId))
+            {
+                return ImportRefused(ImportNeedsBookingIdMessage, sessionId);
+            }
+
+            var account = ResolveAccount();
+            if (account == null)
+            {
+                return ImportRefused(ImportNotConfiguredMessage, sessionId);
+            }
+
+            var operation = CoreFaresBookingService.GetBookingCall with { Path = $"{CoreFaresConstants.GetBookingPath}/{bookingId}" };
+            var call = await CreateClient().SendAuthorizedAsync(account, operation, HttpMethod.Get, null, Guid.NewGuid().ToString(), sessionId).ConfigureAwait(false);
+            if (call.Kind != CoreFaresCallKind.Answered)
+            {
+                return ImportRefused(call.Kind == CoreFaresCallKind.NotSent ? ImportNotSignedInMessage : ImportNotReadMessage, sessionId);
+            }
+
+            var booking = CoreFaresBookingService.ReadBooking(call.Body);
+            var details = ReadImportDetails(call.Body);
+            if (booking?.Flight == null || details?.Flight == null)
+            {
+                return ImportRefused(ImportNotReadMessage, sessionId);
+            }
+
+            var import = CoreFaresImportMapper.Map(booking, details, ResolveAirport, providerSessionData?.AgentCurrency, out var refusal);
+            if (import == null)
+            {
+                _logger.LogWarning("CoreFares import refused. Status={Status} BookingId={BookingId} Reason={Reason} SessionId={SessionId}",
+                    booking.Flight.Status, bookingId, refusal, sessionId);
+                return new List<object> { new InvalidOperationException(refusal) };
+            }
+
+            _logger.LogInformation("CoreFares import read. BookingId={BookingId} Passengers={Passengers} Segments={Segments} SessionId={SessionId}",
+                bookingId, import.Tickets.Length, import.Itinerary.Segments.Length, sessionId);
+            return new List<object> { import.Itinerary, import.Tickets, null!, import.FareRows };
+        }
+
+        private List<object> ImportRefused(string message, string sessionId)
+        {
+            _logger.LogWarning("CoreFares import not read. Reason={Reason} SessionId={SessionId}", message, sessionId);
+            return new List<object> { new InvalidOperationException(message) };
+        }
+
+        /// <summary>The import-only details of a GetBooking answer (in <c>result</c>), or null when unreadable.</summary>
+        internal static CoreFaresImportBooking? ReadImportDetails(string? body)
+        {
+            try
+            {
+                return string.IsNullOrWhiteSpace(body) ? null : CoreFaresApiClient.ReadResultObject<CoreFaresImportBooking>(body);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return null; // unreadable: refused as "could not be read", never imported half-mapped
+            }
+        }
+
+        #endregion
+
         #region Release PNR (Cancel)
 
         internal const string ReleasePnrMessage = "PNR Cancelled";
@@ -769,7 +844,6 @@ namespace BCommerce.AirlineService.CoreFares.Providers
 
         public Task<List<object>> RepricePNR(FlightItinerary itinerary) => Task.FromResult(new List<object>());
 
-        public Task<List<object>> RetrieveItineraryForImport(string pnr) => Task.FromResult(new List<object>());
 
         public Task<ApiResponseHandler> VoidTicket(string airLocatorCode, string PNR, string universalRecord) => NotAvailable("void");
 

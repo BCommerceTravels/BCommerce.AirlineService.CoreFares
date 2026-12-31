@@ -17,7 +17,7 @@
     <!-- Direct pin: BookingSource.CoreFares first ships in this BCommerce.Shared version, which wins over
          the older Shared that BCommerce.AirlineService.Shared brings in transitively. Set it to the version
          CI actually publishes for the CoreFares enum before the first push of this repo. -->
-    <PackageReference Include="BCommerce.Shared" Version="467.1.0-ownedlocal.1" />
+    <PackageReference Include="BCommerce.Shared" Version="468.0.0" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">

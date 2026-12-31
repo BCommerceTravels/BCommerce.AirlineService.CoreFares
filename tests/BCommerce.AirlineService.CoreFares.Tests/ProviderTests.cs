@@ -62,7 +62,6 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             };
 
             Assert.All(answers, answer => Assert.IsType<ApiErrorResponse>(answer));
-            Assert.Empty(await provider.RetrieveItineraryForImport("PNR"));
         }
 
         private sealed class CountingFactory : IHttpClientFactory

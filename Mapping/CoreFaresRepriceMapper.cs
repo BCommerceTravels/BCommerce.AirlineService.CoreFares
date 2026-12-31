@@ -47,18 +47,18 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             repriced.IsRequiredAncillary = hasExtras;
             // isPreBook → the UI calls BookSSR (PreBook) before the booking.
             repriced.IsPreBookRequired = facts.IsPreBook;
-            repriced.IsHoldAllowed = CanBeHeld(facts.IsLcc, hasExtras);
+            repriced.IsHoldAllowed = CanBeHeld(facts.IsLcc);
             repriced.TransactionIdentifier = JsonSerializer.Serialize(facts, CoreFaresApiClient.JsonOptions);
             reason = string.Empty;
             return repriced;
         }
 
         /// <summary>
-        /// Whether the payment page may offer Hold (the reprice handler prefers this over the BCOMSupplier table). An LCC
-        /// fare is ticketed by Book itself, so it is Pay Now only (design doc §7i); an unknown <c>isLCC</c> is refused at
-        /// booking, so it is not offered either. A fare with extras is not offered Hold, as the screen did before.
+        /// Whether the payment page may offer Hold (the reprice handler prefers this over the BCOMSupplier table). Hidden only
+        /// when Validate says <c>isLCC = true</c> (owner 2026-12-31): an LCC fare is ticketed by Book itself, so it is Pay Now only
+        /// (design doc §7i). Extras don't matter. An unknown <c>isLCC</c> still offers Hold; the booking step refuses it (price again).
         /// </summary>
-        internal static bool CanBeHeld(bool? isLcc, bool hasExtras) => isLcc == false && !hasExtras;
+        internal static bool CanBeHeld(bool? isLcc) => isLcc != true;
 
         /// <summary>
         /// A fare family's brand name (<c>SegmentFareType</c>) and included features (<c>UapiSegmentRefKey</c>; <c>MarketingAgent</c>

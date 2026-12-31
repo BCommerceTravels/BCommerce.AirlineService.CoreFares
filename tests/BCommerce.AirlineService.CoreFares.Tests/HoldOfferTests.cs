@@ -9,7 +9,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
 {
     /// <summary>
     /// Whether the reprice answer lets the payment page offer Hold (<c>IsHoldAllowed</c>): an LCC fare is Pay Now only
-    /// (design doc §7i), so it never offers Hold; a non-LCC fare behaves as before (Hold unless extras are offered).
+    /// (design doc §7i), so it never offers Hold; every other fare does (non-LCC or unknown, with or without extras).
     /// </summary>
     public class HoldOfferTests
     {
@@ -72,30 +72,27 @@ namespace BCommerce.AirlineService.CoreFares.Tests
         }
 
         [Fact]
-        public async Task A_non_LCC_fare_with_extras_keeps_the_old_rule_and_is_not_offered_Hold()
+        public async Task A_non_LCC_fare_with_extras_is_offered_Hold_too()
         {
             var repriced = await Reprice("\"isLCC\":false,", OneExtra);
 
-            Assert.False(repriced.IsHoldAllowed);
+            Assert.True(repriced.IsHoldAllowed);
             Assert.True(repriced.IsRequiredAncillary);
         }
 
         [Fact]
-        public async Task A_fare_whose_LCC_flag_is_missing_is_not_offered_Hold_because_booking_would_refuse_it()
+        public async Task A_fare_whose_LCC_flag_is_missing_still_offers_Hold()
         {
             var repriced = await Reprice(string.Empty, NoExtras);
 
-            Assert.False(repriced.IsHoldAllowed);
+            Assert.True(repriced.IsHoldAllowed);
         }
 
         [Theory]
-        [InlineData(false, false, true)]
-        [InlineData(false, true, false)]
-        [InlineData(true, false, false)]
-        [InlineData(true, true, false)]
-        [InlineData(null, false, false)]
-        [InlineData(null, true, false)]
-        public void Hold_is_offered_only_for_a_known_non_LCC_fare_without_extras(bool? isLcc, bool hasExtras, bool expected) =>
-            Assert.Equal(expected, CoreFaresRepriceMapper.CanBeHeld(isLcc, hasExtras));
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(null, true)]
+        public void Hold_is_hidden_only_when_the_fare_is_LCC(bool? isLcc, bool expected) =>
+            Assert.Equal(expected, CoreFaresRepriceMapper.CanBeHeld(isLcc));
     }
 }

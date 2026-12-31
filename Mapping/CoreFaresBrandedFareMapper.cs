@@ -165,6 +165,8 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                         segment.BaggageWeight = segment.DefaultBaggage;
                         segment.CarryOnBaggage = CoreFaresSearchResultMapper.CabinBaggage(allowance);
                     }
+
+                    segment.Inclusions = CoreFaresInclusions.Build(segmentFareType, segment.DefaultBaggage, segment.CarryOnBaggage, family); // display only
                 }
             }
 

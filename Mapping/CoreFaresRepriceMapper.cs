@@ -85,6 +85,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
             repriced.SegmentFareType = string.IsNullOrWhiteSpace(cached.SegmentFareType) ? repriced.SegmentFareType : cached.SegmentFareType;
             repriced.MarketingAgent = string.IsNullOrWhiteSpace(cached.MarketingAgent) ? repriced.MarketingAgent : cached.MarketingAgent;
             repriced.UapiSegmentRefKey = string.IsNullOrWhiteSpace(cached.UapiSegmentRefKey) ? repriced.UapiSegmentRefKey : cached.UapiSegmentRefKey;
+            repriced.Inclusions = string.IsNullOrWhiteSpace(cached.Inclusions) ? repriced.Inclusions : cached.Inclusions;
         }
     }
 }

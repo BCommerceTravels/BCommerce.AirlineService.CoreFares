@@ -70,7 +70,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             tier.FareType = "ECONOMY VALUE";
             // The tier's one segment (DEL-BLR, as Validate answers it) carries the brand name and features FareOffers set.
             tier.Flights = new[] { new[] { new FlightInfo { SegmentFareType = "ECONOMY VALUE",
-                UapiSegmentRefKey = "ECONOMY VALUE includes:\n\n• CHANGEABLE TICKET\n" } } };
+                UapiSegmentRefKey = "ECONOMY VALUE includes:\n\n• CHANGEABLE TICKET\n", Inclusions = "Fare: ECONOMY VALUE, Date change: Allowed" } } };
 
             _handler.Enqueue(HttpStatusCode.OK, LoginOk).Enqueue(HttpStatusCode.OK, ValidateBody());
 
@@ -82,6 +82,7 @@ namespace BCommerce.AirlineService.CoreFares.Tests
             Assert.All(repriced.Flights.SelectMany(g => g), segment =>
                 Assert.Equal(("ECONOMY VALUE", (string?)null, "ECONOMY VALUE includes:\n\n• CHANGEABLE TICKET\n"),
                     (segment.SegmentFareType, segment.MarketingAgent, segment.UapiSegmentRefKey)));
+            Assert.All(repriced.Flights.SelectMany(g => g), segment => Assert.Equal("Fare: ECONOMY VALUE, Date change: Allowed", segment.Inclusions));
             Assert.Contains(tierKey, repriced.TransactionIdentifier); // the booking sends the same brand id
         }
 

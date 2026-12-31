@@ -314,7 +314,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                     CabinClass = segment.CabinClass ?? string.Empty,
                     DepTerminal = segment.DepartureTerminal ?? string.Empty,
                     ArrTerminal = segment.ArrivalTerminal ?? string.Empty,
-                    Craft = segment.EquipmentType ?? string.Empty,
+                    Craft = segment.EquipmentType?.Trim() ?? string.Empty,
                     DefaultBaggage = Trimmed(allowance?.BaggageInfo),
                     BaggageWeight = Trimmed(allowance?.BaggageInfo),
                     CarryOnBaggage = CabinBaggage(allowance),
@@ -323,6 +323,7 @@ namespace BCommerce.AirlineService.CoreFares.Mapping
                     ETicketEligible = true,
                     FlightStatus = FlightStatus.Confirmed
                 };
+                flights[i].Inclusions = CoreFaresInclusions.Build(null, flights[i].DefaultBaggage, flights[i].CarryOnBaggage); // display only
             }
 
             return flights;
